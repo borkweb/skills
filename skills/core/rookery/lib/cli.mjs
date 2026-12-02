@@ -42,6 +42,8 @@ export async function main(argv, env = process.env) {
     const { o, pos, rest } = parseArgs(verb, args);
     if (o.help) { process.stdout.write(helpText(key, verb)); return 0; }
     checkPos(verb, pos, key);
+    // `tasks run` handles the signals itself: it must stop its child and release the claim first.
+    if (key !== 'tasks run') for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) process.on(sig, () => process.exit(code));
     if (WRITE_VERBS.has(key)) guardBuilder(env, key);
     const actor = resolveActor(env, { as: o.as });
     const open = (board, create = true) => openStore({ env, board, ensure: !!o.ensure, create });

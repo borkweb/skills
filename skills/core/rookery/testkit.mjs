@@ -55,8 +55,8 @@ export async function inproc(b, { as = 'tester', extra = {} } = {}) {
 export const as = (b, profile, args, extra = {}) => rk(b, args, { ROOKERY_PROFILE: profile, ...extra });
 
 // Speak newline-delimited JSON-RPC to mcp.mjs. messages: objects; returns the parsed stdout lines.
-export async function mcpSession(b, messages, extra = {}, { nodeArgs = [] } = {}) {
-  const p = spawn(NODE, [...nodeArgs, MCP], { env: env(b, extra), cwd: b.root });
+export async function mcpSession(b, messages, extra = {}, { nodeArgs = [], exactEnv } = {}) {
+  const p = spawn(NODE, [...nodeArgs, MCP], { env: exactEnv ?? env(b, extra), cwd: b.root });
   let out = ''; let err = '';
   p.stdout.on('data', (d) => { out += d; });
   p.stderr.on('data', (d) => { err += d; });
