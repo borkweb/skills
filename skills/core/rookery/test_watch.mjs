@@ -1,6 +1,6 @@
 // test_watch.mjs — watchers: template safety, config refusals, herdr failure shapes, retries, exec environment, --check, the runner lease.
 import assert from 'node:assert';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { barePath, calls, mkRepo, readRec } from '../desk/testkit.mjs';
@@ -191,4 +191,31 @@ test('a second watch on the same board fails with watcher_running until the 60 s
   assert.equal(rk(b, ['watch', '--once', '--json']).errJson().reason, 'watcher_running', 'a killed watch leaves its lease until it lapses');
   const later = new Date(held.until + 5000).toISOString();
   assert.equal(rk(b, ['watch', '--once'], { ROOKERY_NOW: later }).code, 0, 'a new watch takes over the expired lease');
+});
+
+test('a slow action holds up only its own watcher, and the runner lease keeps renewing while it runs (N6)', async () => {
+  const b = newRook();
+  const gate = join(b.root, 'gate');
+  const started = join(b.root, 'slow-started');
+  const slow = join(b.root, 'slow.js');
+  const fast = join(b.root, 'fast.js');
+  // The slow action stays alive until the fast watcher's action has run (or 8 s), then for 2.5 s more.
+  writeFileSync(slow, `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(started)}, '1'); const t = Date.now(); const wait = () => (fs.existsSync(${JSON.stringify(gate)}) || Date.now() - t > 8000) ? setTimeout(() => process.exit(fs.existsSync(${JSON.stringify(gate)}) ? 0 : 1), 2500) : setTimeout(wait, 20); wait();`);
+  writeFileSync(fast, `require('node:fs').writeFileSync(${JSON.stringify(gate)}, '1');`);
+  config(b, [
+    { id: 'slow', tail: 'ci/', action: { type: 'exec', argv: [NODE, slow] } },
+    { id: 'fast', tail: 'ci/', action: { type: 'exec', argv: [NODE, fast] } },
+  ]);
+  rk(b, ['post', 'ci/x', 'one event for both']);
+  const lease = { ROOKERY_WATCH_LEASE_MS: '900' };
+  const first = rkAsync(b, ['watch', '--once', '--from-start', '--json'], { ...BACKOFF, ...lease });
+  for (let i = 0; i < 100 && !existsSync(started); i++) await sleep(50);
+  assert.ok(existsSync(started), 'the slow action started');
+  await sleep(1500); // longer than the whole lease, so only renewals keep it alive
+  const second = rk(b, ['watch', '--once', '--json'], lease);
+  assert.equal(second.errJson().reason, 'watcher_running', 'the lease was renewed while the action ran');
+  const done = await first;
+  assert.equal(done.code, 0, done.err);
+  assert.ok(existsSync(gate), 'the fast watcher ran while the slow action was still running');
+  assert.ok(!types(b).includes('watcher.failed'), 'the slow action exited 0 only because the fast one ran concurrently');
 });

@@ -2,7 +2,7 @@
 // argv lists only, never a shell; templates may use six fixed fields; message text and block data never reach a pane
 // line or a goal; label values render only when they match a strict charset; the config file must not be writable by
 // group or other; every child gets an explicit allowlisted environment, never process.env minus a denylist.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,8 +20,7 @@ export const WATCHER_CHANNEL = 'rookery/watchers';
 const ID_RE = /^[a-z0-9_-]{1,48}$/;
 const PANE_RE = /^[A-Za-z0-9][A-Za-z0-9:._-]*$/;
 const FIELDS = new Set(['event.type', 'event.cursor', 'message.id', 'message.channel', 'message.by']);
-const LEASE_MS = 60_000;
-const RENEW_MS = 20_000;
+const LEASE_DEFAULT_MS = 60_000; // the runner lease; it is renewed at a third of it (20 s)
 const ACTION_TIMEOUT_MS = 60_000;
 const BACKOFF_DEFAULT = [1000, 5000, 25000];
 
@@ -135,20 +134,43 @@ function spawnOpts(env, extra = {}) {
   return { encoding: 'utf8', timeout: ACTION_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'pipe'], ...extra, env };
 }
 
+// Run argv with no shell and without blocking the event loop, so one slow action holds up only its own watcher and the
+// runner lease keeps renewing. Resolves with the shape spawnSync gave: { status, stdout, stderr, error? }.
+const MAX_ACTION_OUTPUT = 1024 * 1024;
+function runAsync(cmd, args, { env, input = '', timeout = ACTION_TIMEOUT_MS }) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let timer = null;
+    let settled = false;
+    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); resolve({ stdout, stderr, ...r }); };
+    let child;
+    try { child = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { finish({ status: null, error }); return; }
+    const keep = (cur, d) => (cur.length < MAX_ACTION_OUTPUT ? cur + d : cur);
+    child.stdout?.on('data', (d) => { stdout = keep(stdout, d); });
+    child.stderr?.on('data', (d) => { stderr = keep(stderr, d); });
+    child.on('error', (error) => finish({ status: null, error }));
+    child.on('close', (status) => finish({ status }));
+    timer = setTimeout(() => { child.kill('SIGKILL'); finish({ status: null, error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) }); }, timeout);
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
+  });
+}
+
 // Run one action once. Returns why it failed, or null.
-function attempt(w, event, labels, env, warn) {
+async function attempt(w, event, labels, env, warn) {
   const a = w.action;
   if (a.type === 'herdr') {
     const line = render(a.text, event, labels, warn);
-    return herdrFailure(spawnSync('herdr', ['agent', 'prompt', a.pane, line], spawnOpts(allow(env, BASE_ENV, 'HERDR_'), { input: '' })));
+    return herdrFailure(await runAsync('herdr', ['agent', 'prompt', a.pane, line], { env: allow(env, BASE_ENV, 'HERDR_') }));
   }
   if (a.type === 'desk-start') {
     const goal = render(a.goal, event, labels, warn);
-    const r = spawnSync(process.execPath, [DESK_RUNS, 'start', '--repo', a.repo, '--goal', goal], spawnOpts(allow(env, [...BASE_ENV, ...ROOKERY_ENV, ...DESK_ENV], 'HERDR_'), { input: '' }));
+    const r = await runAsync(process.execPath, [DESK_RUNS, 'start', '--repo', a.repo, '--goal', goal], { env: allow(env, [...BASE_ENV, ...ROOKERY_ENV, ...DESK_ENV], 'HERDR_') });
     return r.error ? (r.error.code || 'spawn failed') : r.status !== 0 ? `exit ${r.status}` : null;
   }
   const child = { ...allow(env, [...BASE_ENV, ...ROOKERY_ENV]), ROOKERY_EVENT_CURSOR: String(event.cursor), ROOKERY_EVENT_TYPE: event.type, ROOKERY_MESSAGE_ID: event.message?.id ?? '', ROOKERY_PROFILE: `watcher:${w.id}` };
-  const r = spawnSync(a.argv[0], a.argv.slice(1), spawnOpts(child, { input: JSON.stringify(event) }));
+  const r = await runAsync(a.argv[0], a.argv.slice(1), { env: child, input: JSON.stringify(event) });
   return r.error ? (r.error.code || 'spawn failed') : r.status !== 0 ? `exit ${r.status}` : null;
 }
 
@@ -206,14 +228,20 @@ function recordFailure(ctx, w, event, why) {
 
 // ---- the runner --------------------------------------------------------------------------------------------------------
 
-function takeLease(ctx, holder) {
+// ROOKERY_WATCH_LEASE_MS shortens the runner lease so a test need not wait a minute; the default is 60 s.
+function leaseMs(env) {
+  const n = Number(env.ROOKERY_WATCH_LEASE_MS);
+  return env.ROOKERY_WATCH_LEASE_MS !== undefined && Number.isInteger(n) && n >= 300 && n <= LEASE_DEFAULT_MS ? n : LEASE_DEFAULT_MS;
+}
+
+function takeLease(ctx, holder, ms) {
   ctx.store.tx(() => {
     const row = ctx.store.get("SELECT holder, until FROM runner WHERE name = 'watch'");
     if (row && row.until > ctx.now() && row.holder !== holder) fail('watcher_running', 'another rookery watch holds this board', 'stop it, or wait 60 s after it was killed');
-    ctx.store.run("INSERT INTO runner (name, holder, until) VALUES ('watch', ?, ?) ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, until = excluded.until", holder, ctx.now() + LEASE_MS);
+    ctx.store.run("INSERT INTO runner (name, holder, until) VALUES ('watch', ?, ?) ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, until = excluded.until", holder, ctx.now() + ms);
   });
 }
-const renewLease = (ctx, holder) => ctx.store.tx(() => { ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", ctx.now() + LEASE_MS, holder); });
+const renewLease = (ctx, holder, ms) => ctx.store.tx(() => { ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", ctx.now() + ms, holder); });
 const dropLease = (ctx, holder) => { try { ctx.store.tx(() => { ctx.store.run("DELETE FROM runner WHERE name = 'watch' AND holder = ?", holder); }); } catch { /* the lease lapses on its own */ } };
 
 async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
@@ -235,8 +263,8 @@ async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
       const e = eventOf(r);
       if (matches(ctx, w, e)) {
         const labels = messageOf(ctx, messageRow(ctx.store, e.message.id)).labels;
-        let why = attempt(w, e, labels, base.env, warn);
-        for (let i = 0; why && i < delays.length; i++) { await sleep(delays[i]); why = attempt(w, e, labels, base.env, warn); }
+        let why = await attempt(w, e, labels, base.env, warn);
+        for (let i = 0; why && i < delays.length; i++) { await sleep(delays[i]); why = await attempt(w, e, labels, base.env, warn); }
         if (why) recordFailure(ctx, w, e, why);
       }
       setCursor(Number(r.cursor));
@@ -272,9 +300,10 @@ export async function runWatch(c) {
   const watchers = loadConfig(file);
   const ctx = c.ctx;
   const holder = randomBytes(8).toString('hex');
-  takeLease(ctx, holder);
+  const lease = leaseMs(c.env);
+  takeLease(ctx, holder, lease);
   const stop = { now: false };
-  const renew = setInterval(() => { try { renewLease(ctx, holder); } catch { /* retried on the next tick */ } }, RENEW_MS);
+  const renew = setInterval(() => { try { renewLease(ctx, holder, lease); } catch { /* retried on the next tick */ } }, Math.floor(lease / 3));
   const quit = (code) => () => { stop.now = true; clearInterval(renew); dropLease(ctx, holder); process.exit(code); };
   process.on('SIGINT', quit(130));
   process.on('SIGTERM', quit(143));
