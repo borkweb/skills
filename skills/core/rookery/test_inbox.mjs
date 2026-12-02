@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { env as deskEnv, mkRepo, mkRun, QOPTS, readRec, run as deskRun } from '../desk/testkit.mjs';
-import { as, inproc, newRook, rk } from './testkit.mjs';
+import { as, call, INIT, inproc, mcpSession, newRook, rk } from './testkit.mjs';
 
 const runs = (b, args, extra = {}) => deskRun(b, args, { ROOKERY_HOME: b.rk, ...extra });
 const OFF = { ROOKERY_BRIDGE: '0' };
@@ -129,4 +129,97 @@ test('a hostile run or q label prints no runs.mjs command, and only the bridge c
       assert.match(hint.hint, /^no command: /);
     }
   } finally { close(); }
+});
+
+test('no write path lets a non-bridge actor change run or q on a bridged card', async () => {
+  // How the paths were found: `grep -n "applyLabels\|UPDATE messages SET labels" lib/*.mjs` lists every writer of a label on an
+  // existing message. The callers are bridge.mjs and inbox.mjs (fixed rookery.* values), messages.mjs (delete, label), model.mjs
+  // (the expiry sweep and cancel) and tasks.mjs (createTask on an existing root, and the fixed board.task value). The two that take
+  // caller labels are `label` and `tasks create <id>`. The loops below also cover every other write verb and write tool, and the
+  // last two checks fail when a verb or tool is added without being classified here.
+  const { b, id: runA } = bridged();
+  const { id: runB } = bridged(b);
+  const [card] = items(b).filter((i) => i.answer.includes(` ${runA} Q1 `));
+  const other = items(b).find((i) => i.answer.includes(` ${runB} Q1 `));
+  assert.ok(card && other, 'two bridged cards');
+  const C = card.id;
+  const O = other.id;
+  const me = 'claude:abcd1234';
+  const labelsOf = () => rk(b, ['read', C, '--json']).json().message.labels;
+  const original = labelsOf();
+  assert.deepEqual([original.run, original.q], [runA, 'Q1']);
+  const intact = (what) => {
+    const l = labelsOf();
+    assert.deepEqual([l.run, l.q, l['rookery.source']], [runA, 'Q1', 'runs'], what);
+    assert.ok(items(b).find((i) => i.id === C).answer.includes(` ${runA} Q1 `), `${what}: inbox still answers run A`);
+  };
+  const lab = ['--label', `run=${runB}`, '--label', 'q=Q1'];
+
+  // CLI: [name, args, the code it must fail with, or null when any outcome is fine as long as run and q are unchanged]
+  const cli = [
+    ['label set run', ['label', C, `run=${runB}`], 'message_not_owned'],
+    ['label set q', ['label', C, 'q=Q9'], 'message_not_owned'],
+    ['label set both', ['label', C, `run=${runB}`, 'q=Q2'], 'message_not_owned'],
+    ['label unset run', ['label', C, '--unset', 'run'], 'message_not_owned'],
+    ['label unset q', ['label', C, '--unset', 'q'], 'message_not_owned'],
+    ['label with --if', ['label', C, `run=${runB}`, '--if', `run=${runA}`], 'message_not_owned'],
+    ['label with --if-unset', ['label', C, `run=${runB}`, '--if-unset', 'nothing'], 'message_not_owned'],
+    ['tasks create from the card with labels', ['tasks', 'create', C, ...lab], 'invalid_card'],
+    ['tasks create from the card, claimed', ['tasks', 'create', C, '--claim', ...lab], 'invalid_card'],
+    ['tasks create from the card, no labels', ['tasks', 'create', C], 'invalid_card'],
+    ['reply with run and q labels', ['reply', C, 'a reply', ...lab], null],
+    ['edit', ['edit', C, 'new text'], null],
+    ['delete', ['delete', C], null],
+    ['react', ['react', C, '+1'], null],
+    ['resolve', ['resolve', C, '--answer', 'x'], 'as_required'],
+    ['resolve as user', ['resolve', C, '--answer', 'x', '--as', 'user'], 'bridged_card'],
+    ['tasks claim', ['tasks', 'claim', C], null],
+    ['tasks renew', ['tasks', 'renew', C], null],
+    ['tasks release', ['tasks', 'release', C], null],
+    ['tasks complete', ['tasks', 'complete', C, 'done', '--run', 'true'], null],
+    ['tasks fail', ['tasks', 'fail', C, 'why'], null],
+    ['tasks block', ['tasks', 'block', C, 'why'], null],
+    ['tasks unblock', ['tasks', 'unblock', C], null],
+    ['tasks reopen', ['tasks', 'reopen', C], null],
+    ['tasks cancel', ['tasks', 'cancel', C, 'why'], null],
+    ['tasks assign', ['tasks', 'assign', C, 'someone'], null],
+    ['tasks needs', ['tasks', 'needs', C, O], null],
+    ['label as bridge:runs through --as', ['label', C, `run=${runB}`, '--as', 'bridge:runs'], 'invalid_profile'],
+    ['tasks create as bridge:runs through --as', ['tasks', 'create', C, ...lab, '--as', 'bridge:runs'], 'invalid_profile'],
+  ];
+  const exempt = new Set(['post', 'card', 'watch', 'link', 'schemas create', 'tasks create', 'tasks run']);
+  for (const [name, args, code] of cli) {
+    const r = rk(b, [...args, '--json'], { ROOKERY_PROFILE: me });
+    if (code) assert.equal(r.errJson().reason, code, name); else assert.ok(r.code !== undefined, name);
+    intact(name);
+  }
+  const viaProfile = rk(b, ['label', C, `run=${runB}`, '--json'], { ROOKERY_PROFILE: 'bridge:runs' });
+  assert.equal(viaProfile.errJson().reason, 'invalid_profile', 'ROOKERY_PROFILE=bridge:runs');
+  intact('profile bridge:runs');
+  // post and card create new messages; tasks run needs a claimable task and cannot name a message that is not one.
+  const { WRITE_VERBS } = await import('./lib/verbs.mjs');
+  const covered = new Set(cli.map(([, args]) => (args[0] === 'tasks' ? `tasks ${args[1]}` : args[0])));
+  assert.deepEqual([...WRITE_VERBS].filter((v) => !covered.has(v) && !exempt.has(v)), [], 'a write verb that no row above classifies');
+
+  // MCP: every write tool that takes an existing message id, with run and q changes where the tool takes labels.
+  const mcp = [
+    ['rookery_tasks create from the card', 'rookery_tasks', { op: 'create', root: C, labels: { run: runB, q: 'Q1' } }],
+    ['rookery_tasks create, claimed', 'rookery_tasks', { op: 'create', root: C, claim: true, labels: { run: runB } }],
+    ['rookery_tasks create as bridge:runs', 'rookery_tasks', { op: 'create', root: C, labels: { run: runB }, as: 'bridge:runs' }],
+    ['rookery_post as a reply', 'rookery_post', { re: C, text: 'reply', labels: { run: runB, q: 'Q1' } }],
+    ['rookery_post as bridge:runs', 'rookery_post', { re: C, text: 'reply', labels: { run: runB }, as: 'bridge:runs' }],
+    ['rookery_resolve', 'rookery_resolve', { id: C, answer: 'x', as: 'user' }],
+    ['rookery_tasks claim', 'rookery_tasks', { op: 'claim', id: C }],
+    ['rookery_tasks complete', 'rookery_tasks', { op: 'complete', id: C, proof: [{ kind: 'command', command: 'true' }] }],
+  ];
+  const s = await mcpSession(b, [INIT('probe'), ...mcp.map(([, name, args], i) => call(10 + i, name, args))], { ROOKERY_PROFILE: me });
+  mcp.forEach(([name], i) => {
+    const r = s.replies.find((x) => x.id === 10 + i);
+    assert.ok(r, name);
+    if (/create/.test(name)) assert.equal(r.result.isError, true, `${name} is refused`);
+    intact(name);
+  });
+  const { TOOLS } = await import('./lib/tools.mjs');
+  const mcpCovered = new Set(mcp.map(([, name]) => name));
+  assert.deepEqual(TOOLS.filter((t) => t.write && !mcpCovered.has(t.name)).map((t) => t.name), ['rookery_card'], 'rookery_card always writes a new message; any other write tool must be a row above');
 });

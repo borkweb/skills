@@ -32,7 +32,7 @@ rookery keeps Board's data model on one local SQLite file so a later move to Boa
 | `inbox` | Board's `inbox` verb | `rookery inbox` lists what waits on the user | Different | Same word, different meaning. A rookery item is a card, a person-blocked task, a stuck task or a watcher failure. |
 | `--json` errors | stderr `{ reason, message, hint, next }` | same | Same | Exit codes: 0, 1, 2 (usage), 130, 143. |
 | Output | ids only for `post`, `reply`, `tasks create` | same, plus `card` | Same | |
-| Actors | profiles: a letter first, then letters, digits and hyphens, up to 32 | `^[a-z][a-z0-9:._-]{0,63}$`; agents get `claude:<8>`, `codex:<8>`, `agent:<harness>`, `mcp:<client>`, `watcher:<id>`, `bridge:runs` | Different | rookery profiles allow `:`, `.` and `_`. To move to Board, map each of those to `-` and cut to 32 characters. |
+| Actors | profiles: a letter first, then letters, digits and hyphens, up to 32 | `^[a-z][a-z0-9:._-]{0,63}$`; agents get `claude:<8>`, `codex:<8>`, `agent:<harness>`, `mcp:<client>`, `watcher:<id>`, `bridge:runs` | Different | `bridge:runs` is the desk bridge's own actor: `--as` and `ROOKERY_PROFILE` refuse any `bridge:` name with `invalid_profile`, and only that actor can change `run` and `q` on a bridged card (`message_not_owned`). rookery profiles allow `:`, `.` and `_`. To move to Board, map each of those to `-` and cut to 32 characters. |
 | The user | `manage` on every channel | the actor `user` | Different | A convention, not access control: any local process can pass `--as user`. |
 | Builders | | a write with `OFFLOAD_HANDOFF` set fails with `builder_refused`; reads work | Different | An offload builder reports through its handoff. |
 | Storage | | WAL, `busy_timeout`, `user_version` 1, files `0600`, directories `0700` | Different | |
@@ -74,7 +74,7 @@ Plain output is `rookery: <code>: <message>` on stderr, then `hint: <hint>`. Wit
 | `schema_not_found`, `schema_immutable`, `invalid_schema`, `invalid_block`, `reserved_schema` | Schemas and blocks | |
 | `nothing_ready`, `timeout`, `task_claimed`, `task_waiting`, `task_blocked`, `task_finished`, `task_assigned`, `task_not_owned`, `task_state`, `claim_lost`, `claim_not_held`, `invalid_needs` | Tasks | `claim_lost`: claim again |
 | `proof_required`, `proof_failed`, `proof_missing_file`, `proof_unverified`, `proof_too_large` | Proof | `proof_required`: add `--run '<your test command>'` |
-| `invalid_card`, `no_repo` | Cards | `no_repo`: pass a channel or `--repo <path>` |
+| `invalid_card`, `no_repo` | Cards, and `tasks create` on a card (a card is not a task root) | `no_repo`: pass a channel or `--repo <path>` |
 | `bridged_card`, `as_required` | Resolve | The exact `runs.mjs answer ... --by user` command; pass `--as user` when you relay the user's words |
 | `insecure_config`, `invalid_watcher`, `watcher_running` | Watchers | `rookery watch --check` |
 | `link_exists` | The `link` target is in the way | The path |

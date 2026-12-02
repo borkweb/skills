@@ -130,6 +130,7 @@ export function createTask(ctx, o) {
       const row = needMessage(ctx, id);
       if (row.re || row.deleted) fail('invalid_needs', `${id} is not a thread root`, 'a task is a thread root');
       if (taskRow(ctx.store, id)) return taskResult(ctx, id, { replayed: true });
+      if (jparse(row.labels, {})['rookery.card']) fail('invalid_card', `${id} is a card, not a task root`, 'a card is answered with resolve; create a task from a plain message');
     }
     const needs = checkNeeds(ctx, id ?? null, o.needs ?? []);
     const state = readyOrWaiting(ctx, needs);

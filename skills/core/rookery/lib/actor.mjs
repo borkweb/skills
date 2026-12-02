@@ -12,9 +12,16 @@ const session = (s) => String(s).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').sl
 
 // CLI order (R3): --as, ROOKERY_PROFILE, the two session ids, an agent marker, and `user` only with no marker.
 // surface 'mcp' ends in mcp:<clientInfo.name> and never in `user`. Returns { actor, step, explicit }.
+// bridge:* is the bridge's own actor and is never resolved from --as or a profile, because the guard on run and q trusts it.
+const profile = (p) => {
+  const name = checkProfile(p);
+  if (name.startsWith('bridge:')) fail('invalid_profile', `${name} is reserved for the desk bridge`, 'pick another profile name');
+  return name;
+};
+
 export function resolveActor(env, { as, surface = 'cli', clientName } = {}) {
-  if (as !== undefined && as !== null && as !== '') return { actor: checkProfile(as), step: '--as', explicit: true };
-  if (env.ROOKERY_PROFILE) return { actor: checkProfile(env.ROOKERY_PROFILE), step: 'ROOKERY_PROFILE', explicit: false };
+  if (as !== undefined && as !== null && as !== '') return { actor: profile(as), step: '--as', explicit: true };
+  if (env.ROOKERY_PROFILE) return { actor: profile(env.ROOKERY_PROFILE), step: 'ROOKERY_PROFILE', explicit: false };
   if (env.CLAUDE_CODE_SESSION_ID) return { actor: `claude:${session(env.CLAUDE_CODE_SESSION_ID)}`, step: 'CLAUDE_CODE_SESSION_ID', explicit: false };
   if (env.CODEX_SESSION_ID) return { actor: `codex:${session(env.CODEX_SESSION_ID)}`, step: 'CODEX_SESSION_ID', explicit: false };
   if (surface === 'mcp') {

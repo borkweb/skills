@@ -58,10 +58,22 @@ export const eventOf = (r) => {
   return e;
 };
 
+// The one rule for who may change a label on an existing message. A bridged desk card (rookery.source=runs) names its run and
+// question in `run` and `q`, and the inbox builds the answer command from them, so only the bridge changes them. Every path
+// that sets or removes a label on an existing message reaches this through applyLabels; the table test in test_inbox.mjs
+// ("no write path lets a non-bridge actor change run or q on a bridged card") walks them all.
+export const BRIDGE_ACTOR = 'bridge:runs';
+export function assertLabelWritable(ctx, existing, keys) {
+  if (existing['rookery.source'] === 'runs' && ctx.actor !== BRIDGE_ACTOR && keys.some((k) => k === 'run' || k === 'q')) {
+    fail('message_not_owned', 'this message mirrors a desk run; its run and q labels belong to the bridge', 'answer the question in the run instead');
+  }
+}
+
 // Update labels on a message (internal keys allowed); returns the stored row. emitEvent adds labels.changed.
 export function applyLabels(ctx, id, set = {}, unset = [], { event = false } = {}) {
   const row = messageRow(ctx.store, id);
   const labels = jparse(row.labels, {});
+  assertLabelWritable(ctx, labels, [...Object.keys(set), ...unset]);
   const changedSet = {};
   const changedUnset = [];
   for (const [k, v] of Object.entries(set)) { if (labels[k] !== v) { labels[k] = v; changedSet[k] = v; } }
