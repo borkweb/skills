@@ -246,6 +246,7 @@ const lostLease = (res) => {
   assert.equal(res.code, 1, res.err);
   assert.equal(res.err.trim().split('\n').length, 1, res.err);
   assert.equal(res.errJson().reason, 'watcher_running');
+  assert.equal(res.out, '', 'a stopped watch prints no {"exit":0} result');
 };
 async function takeOver(b) {
   const { DatabaseSync } = await import('node:sqlite');
@@ -266,6 +267,58 @@ test('a watch that loses its runner lease stops delivering and exits with watche
   assert.ok(!w.delivered(after), 'no event posted after the takeover was delivered');
 });
 
+test('a renewal that finds another holder stops an idle watch within a third of the lease', async () => {
+  const b = newRook();
+  const w = await deliveringWatch(b, { ROOKERY_WATCH_LEASE_MS: '3000' }); // renewed every 1000 ms
+  await takeOver(b);
+  lostLease(await w.exitWithin(1500, 'the idle watch ran on after a renewal found another holder'));
+});
+
+test('a takeover during a failing first attempt stops the retries and writes no failure card', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  for (const backoff of ['0,0,0', '200,200,200']) {
+    const b = newRook();
+    const count = join(b.root, 'count');
+    const script = join(b.root, 'fail.js');
+    // The first attempt hands the lease to another holder, then fails.
+    writeFileSync(script, `const fs = require('node:fs'); fs.appendFileSync(${JSON.stringify(count)}, 'x');
+if (fs.readFileSync(${JSON.stringify(count)}, 'utf8').length === 1) {
+  const { DatabaseSync } = require('node:sqlite'); const d = new DatabaseSync(${JSON.stringify(join(b.rk, 'general.db'))}); d.exec('PRAGMA busy_timeout=5000');
+  d.prepare("UPDATE runner SET holder = 'intruder', until = ? WHERE name = 'watch'").run(Date.now() + 60000); d.close();
+}
+process.exit(1);`);
+    config(b, [{ id: 'flaky', tail: 'ci/', action: { type: 'exec', argv: [NODE, script] } }]);
+    const posted = rk(b, ['post', 'ci/x', 'event', '--json']).json().cursor;
+    const r = rk(b, ['watch', '--once', '--from-start', '--json'], { ROOKERY_WATCH_BACKOFF_MS: backoff });
+    assert.equal(readFileSync(count, 'utf8').length, 1, `backoff ${backoff}: no retry after the takeover`);
+    lostLease(r);
+    assert.ok(!types(b).includes('watcher.failed'), `backoff ${backoff}: no failure card`);
+    const db = new DatabaseSync(join(b.rk, 'general.db'), { readOnly: true });
+    assert.ok(db.prepare("SELECT cursor FROM watchers WHERE id = 'flaky'").get().cursor < posted, `backoff ${backoff}: the cursor stayed before the event`);
+    db.close();
+  }
+});
+
+test('a lease lost while an action runs stops the action and prints no result', async () => {
+  const b = newRook();
+  const pidFile = join(b.root, 'action.pid');
+  const script = join(b.root, 'long.js');
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+  config(b, [{ id: 'long', tail: 'ci/', action: { type: 'exec', argv: [NODE, script] } }]);
+  rk(b, ['post', 'ci/x', 'one event']);
+  let proc;
+  const pending = rkAsync(b, ['watch', '--from-start', '--json'], { ...BACKOFF, ROOKERY_WATCH_LEASE_MS: '300' }, { onStart: (p) => { proc = p; } });
+  for (let i = 0; i < 100 && !existsSync(pidFile); i++) await sleep(50);
+  assert.ok(existsSync(pidFile), 'the action started');
+  const childPid = Number(readFileSync(pidFile, 'utf8'));
+  await takeOver(b);
+  const res = await Promise.race([pending, sleep(2000).then(() => null)]);
+  if (!res) { proc.kill('SIGKILL'); process.kill(childPid, 'SIGKILL'); await pending; assert.fail('the watch kept running after another watch took its lease'); }
+  lostLease(res);
+  for (let i = 0; i < 40; i++) { try { process.kill(childPid, 0); await sleep(50); } catch { break; } }
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, 'the action child is gone');
+});
+
 test('a watch checks its lease before each delivery, so a takeover between renewals delivers nothing', async () => {
   const b = newRook();
   const w = await deliveringWatch(b, {}); // the 60 s lease: the next renewal is 20 s away
@@ -281,12 +334,20 @@ test('a renewal skipped on a busy store is not a loss while the lease lasts, but
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(join(b.rk, 'general.db'));
   db.exec('PRAGMA busy_timeout=5000');
+  // The outside lock must never stall the watch's own cursor write, only its renewals: wait until it has caught up.
+  const caughtUp = async () => {
+    const at = () => db.prepare("SELECT (SELECT cursor FROM watchers WHERE id = 'deliver') AS c, (SELECT MAX(cursor) FROM events) AS m").get();
+    for (let i = 0; i < 100 && at().c < at().m; i++) await sleep(20);
+    assert.equal(at().c, at().m, 'the watch caught up with every event');
+  };
+  await caughtUp();
   db.exec('BEGIN IMMEDIATE');
   await sleep(250); // at least one renewal finds the lock held; the lease still has 150 ms or more
   db.exec('ROLLBACK');
   const kept = w.post('after a skipped renewal');
   for (let i = 0; i < 40 && !w.delivered(kept); i++) await sleep(50);
   assert.ok(w.delivered(kept), 'a busy renewal with time left on the lease did not stop the watch');
+  await caughtUp();
   db.exec('BEGIN IMMEDIATE');
   await sleep(1100); // past the lease's until with every renewal skipped
   db.exec('ROLLBACK'); // before waiting: the exit drops the lease with a write

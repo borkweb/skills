@@ -291,8 +291,8 @@ async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop, hel
         if (!held()) return; // another watch took the lease between renewals: it delivers this event, not us
         const labels = messageOf(ctx, messageRow(ctx.store, e.message.id)).labels;
         let why = await attempt(w, e, labels, base.env, warn);
-        for (let i = 0; why && !stop.now && i < delays.length; i++) { await sleep(delays[i]); if (stop.now) break; why = await attempt(w, e, labels, base.env, warn); }
-        if (stop.now) return; // a signal ended the action: leave the cursor so the next watch delivers this event
+        for (let i = 0; why && held() && i < delays.length; i++) { await sleep(delays[i]); if (!held()) break; why = await attempt(w, e, labels, base.env, warn); }
+        if (!held()) return; // a signal or a lost lease ended the work: leave the cursor so the next watch delivers this event
         if (why) recordFailure(ctx, w, e, why);
       }
       setCursor(Number(r.cursor));
@@ -361,6 +361,9 @@ export async function runWatch(c) {
     clearInterval(renew);
     dropLease(ctx, holder);
   }
+  // A signal or a lost lease stopped the watchers: quit() is still stopping actions and exits with its own code, so the
+  // CLI must not print a result. quit() always ends in process.exit, so this wait never outlives the process.
+  if (stop.now) await new Promise(() => {});
   return { exit: 0 };
 }
 
