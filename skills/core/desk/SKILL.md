@@ -68,6 +68,8 @@ Report the agent status for runs in progress: `list` shows `[agent working]`, `[
 
 A run is a run id or an absolute run dir. The run states are `running`, `needs-me`, `blocked`, `done` and `failed`.
 
+Runs mirror into rookery. After `ask`, `answer`, `withdraw` and a `set` that signals, `runs.mjs` writes a card to the rookery `general` board, so `rookery inbox` shows a run's open question next to every other handoff, and `runs.mjs answer` still answers it (`rookery resolve` refuses a bridged card). The mirror is one-way and best effort: if it fails, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output and exit code. `ROOKERY_BRIDGE=0` turns it off.
+
 ## Board (optional, Claude only)
 
 `desk-board` (`skills/core/desk/board`) is a separate Claude Code plugin: a live board of runs, one card each, grouped Needs you, In motion and Finished today. A run that finished 24 to 48 h ago shrinks to one entry on a Yesterday line, then leaves the board. A press on a run with a herdr tab switches herdr to it. It reads the run records itself (`BORK_RUNS_HOME` or `AGENT_HANDOFFS_DIR`, each used only when absolute) and never answers, acks or sets anything. Codex does not load it.

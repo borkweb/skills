@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "rookery": {
+      "command": "node",
+      "args": ["./skills/core/rookery/mcp.mjs"],
+      "cwd": ".",
+      "env_vars": [
+        "HOME",
+        "PATH",
+        "AGENT_HANDOFFS_DIR",
+        "ROOKERY_HOME",
+        "ROOKERY_BOARD",
+        "ROOKERY_PROFILE",
+        "ROOKERY_REPO",
+        "CODEX_SESSION_ID",
+        "BORK_RUNS_HOME",
+        "OFFLOAD_HANDOFF"
+      ]
+    }
+  }
+}

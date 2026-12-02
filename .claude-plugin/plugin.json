@@ -26,6 +26,7 @@
 		"./skills/core/prototype",
 		"./skills/core/red-pen",
 		"./skills/core/review-security",
+		"./skills/core/rookery",
 		"./skills/core/session-budget",
 		"./skills/core/writing-commits",
 		"./skills/core/writing-plans",
@@ -42,5 +43,11 @@
 		"./skills/gstack/qa",
 		"./skills/gstack/qa-only",
 		"./skills/gstack/review"
-	]
+	],
+	"mcpServers": {
+		"rookery": {
+			"command": "node",
+			"args": ["${CLAUDE_PLUGIN_ROOT}/skills/core/rookery/mcp.mjs"]
+		}
+	}
 }
