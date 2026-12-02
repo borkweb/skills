@@ -258,7 +258,8 @@ async function runBridge(cmd) {
     const { bridge } = await import(new URL('../rookery/lib/bridge.mjs', import.meta.url));
     await bridge(cmd, info, process.env);
   } catch (e) {
-    process.stderr.write(`rookery bridge: ${firstLine(String(e?.code === 'ERR_MODULE_NOT_FOUND' ? 'module not found' : (e?.message ?? e)), 200)}\n`);
+    const why = e?.code === 'ERR_MODULE_NOT_FOUND' ? 'module not found' : `${e?.code ? `${e.code}: ` : ''}${e?.message ?? e}`;
+    process.stderr.write(`rookery bridge: ${firstLine(why, 200)}\n`);
   }
 }
 

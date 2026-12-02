@@ -55,7 +55,10 @@ test('ask, answer and withdraw mirror to one card each, with the answer command 
 test('set done, blocked and failed mirror once each; a blocked card without a summary says so; a set that signals nothing writes nothing', () => {
   const { b, id, channel } = fresh();
   const dir = join(b.runs, id);
+  const first = runs(b, ['set', id, '--state', 'blocked']);
+  assert.deepEqual([first.code, first.err], [0, ''], 'a blocked card with no summary prints nothing on stderr');
   assert.equal(runs(b, ['set', id, '--state', 'blocked']).code, 0);
+  assert.equal(card(b, channel).length, 1, 'a second set to the same state writes no second card');
   let blocked = card(b, channel)[0].message;
   assert.deepEqual([blocked.labels['rookery.status'], blocked.labels['rookery.inbox'], blocked.blocks[0].data.ask.question], ['blocked', 'open', `Run ${id} is blocked.`]);
   assert.equal(runs(b, ['set', id, '--state', 'running']).code, 0);
@@ -87,7 +90,8 @@ test('set done, blocked and failed mirror once each; a blocked card without a su
 
 test('a run with no repo still gets its card, without a repo label; answering a question that has no card does nothing', () => {
   const { b, id, channel } = fresh({ repo: false });
-  assert.equal(ask(b, id).code, 0);
+  const asked = ask(b, id);
+  assert.deepEqual([asked.code, asked.err], [0, '']);
   assert.equal(card(b, channel)[0].message.labels.repo, undefined);
   assert.equal(board(b, ['inbox', '--json']).json().items.length, 1);
 
@@ -103,10 +107,11 @@ test('the bridge writes board general whatever ROOKERY_BOARD says, and ROOKERY_B
   assert.equal(ask(b, id).code, 0);
   runs(b, ['withdraw', id, 'Q1']);
   assert.equal(runs(b, ['ask', id, '--question', 'q2?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BOARD: 'other', ROOKERY_BRIDGE: '0' }).code, 0);
-  assert.equal(runs(b, ['ask', id, '--question', 'q3?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BOARD: 'other' }).code, 0);
+  assert.equal(runs(b, ['ask', id, '--question', 'q3?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BOARD: 'other', ROOKERY_PROFILE: 'someone-else', CLAUDECODE: '1' }).code, 0);
   assert.deepEqual(readdirSync(b.rk).filter((f) => f.endsWith('.db')), ['general.db']);
-  const qs = card(b, `runs/${id}`).map((t) => t.message.labels.q).sort();
-  assert.deepEqual(qs, ['Q1', 'Q3']);
+  const cards = card(b, `runs/${id}`);
+  assert.deepEqual(cards.map((t) => t.message.labels.q).sort(), ['Q1', 'Q3']);
+  assert.deepEqual(cards.map((t) => t.message.by), ['bridge:runs', 'bridge:runs'], 'not the profile or the agent marker');
 });
 
 test('start exports ROOKERY_HOME and ROOKERY_BRIDGE into launch.sh only when they are set', () => {
@@ -136,6 +141,7 @@ test('with the bridge broken, runs.mjs keeps its stdout and exit code and adds e
     const r = spawnSync(NODE, [...args, 'ask', x.id, '--question', 'q?', '--options', QOPTS, '--recommendation', 'A'], { env: deskEnv(x.b, { ROOKERY_HOME: x.b.rk }), encoding: 'utf8' });
     assert.deepEqual([r.status, r.stdout], [0, 'Q1\n'], name);
     assert.match(r.stderr, /^rookery bridge: [^\n]+\n$/, name);
+    if (name === 'a Node without node:sqlite') assert.match(r.stderr, /sqlite_unavailable/);
     assert.equal(readRec(join(x.b.runs, x.id)).questions[0].status, 'open', name);
   }
 });
@@ -166,4 +172,34 @@ test('a locked store gives up after about a second with one stderr line and the 
   assert.match(r.stderr, /^rookery bridge: [^\n]+\n$/);
   assert.ok(took < 5000, `the bridge waited ${took} ms`);
   assert.equal(readRec(join(x.b.runs, x.id)).state, 'needs-me');
+});
+
+// Everything in a run record that differs between two boxes by construction: times, the run id and the box paths.
+const normal = (b, id, text) => text.replaceAll(b.root, '<box>').replaceAll(id, '<run>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>');
+
+test('every bridged command prints the same stdout, stderr, exit code and run record with the bridge on and off', () => {
+  const sides = [{ ROOKERY_BRIDGE: '0' }, {}].map((extra) => ({ extra, ...fresh() }));
+  const steps = (id) => [
+    ['ask', id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'],
+    ['answer', id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge'],
+    ['ask', id, '--question', 'Another?', '--options', QOPTS, '--recommendation', 'B'],
+    ['withdraw', id, 'Q2', '--note', 'not needed'],
+    ['set', id, '--state', 'blocked', '--summary', 'waiting'],
+    ['set', id, '--state', 'running'],
+    ['set', id, '--state', 'done', '--summary', 'shipped', '--delivery', 'PR 1'],
+  ];
+  const results = sides.map((x) => steps(x.id).map((args) => { const r = runs(x.b, args, x.extra); return { args: args[0], code: r.code, out: normal(x.b, x.id, r.out), err: normal(x.b, x.id, r.err) }; }));
+  assert.deepEqual(results[1], results[0]);
+  assert.ok(results[1].every((r) => r.code === 0 && r.err === ''), 'no nudge applies, so stderr is empty on both sides');
+  const records = sides.map((x) => normal(x.b, x.id, readFileSync(join(x.b.runs, x.id, 'run.json'), 'utf8')));
+  assert.equal(records[1], records[0]);
+  assert.equal(card(sides[1].b, sides[1].channel).length, 4, 'and the bridge did write: the two ask cards, the blocked card and the done card');
+  assert.equal(existsSync(sides[0].b.rk), false, 'the bridge-off side created no store');
+});
+
+test('tell still exits 3 on a failed delivery with the bridge on', () => {
+  const x = fresh();
+  writeFileSync(join(x.b.runs, x.id, 'run.json'), JSON.stringify({ ...readRec(join(x.b.runs, x.id)), architect: { harness: 'claude', session_id: null, frontend: 'herdr', tab: 'w9:t7', pane: 'w9:p7' } }, null, 2));
+  const r = runs(x.b, ['tell', x.id, '--message', 'more'], { HERDR_STUB_AGENTS: 'w9:p7', HERDR_STUB_MODE: 'prompt-live-blocked' });
+  assert.deepEqual([r.code, r.out], [3, 'M1 recorded, not delivered (agent_blocked)\n']);
 });
