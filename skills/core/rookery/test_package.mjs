@@ -51,12 +51,15 @@ test('every error code in the source is in the errors table of board-mapping.md,
     for (const m of src.matchAll(/\bfail\(\s*'([a-z_]+)'/g)) emitted.add(m[1]);
     for (const m of src.matchAll(/\badd\(\s*'((?:invalid|insecure)_[a-z_]+)'/g)) emitted.add(m[1]);
     for (const m of src.matchAll(/\busage\(/g)) emitted.add('usage');
+    // Every other emit site: a typed error built by hand (the MCP crash fallback) and the CLI's own stderr line.
+    for (const m of src.matchAll(/new RookeryError\(\s*'([a-z_]+)'/g)) emitted.add(m[1]);
+    for (const m of src.matchAll(/`rookery: ([a-z_]+): \$\{/g)) emitted.add(m[1]);
   }
   const table = read('skills/core/rookery/references/board-mapping.md').split('\n## Errors')[1];
   const documented = new Set(table.split('\n').filter((l) => l.startsWith('| `')).flatMap((l) => [...l.split('|')[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1])));
   assert.deepEqual([...emitted].filter((c) => !documented.has(c)).sort(), []);
   assert.deepEqual([...documented].filter((c) => !emitted.has(c)).sort(), []);
-  assert.ok(emitted.has('task_state') && emitted.has('sqlite_unavailable'));
+  assert.ok(emitted.has('task_state') && emitted.has('sqlite_unavailable') && emitted.has('internal'));
 });
 
 test('SKILL.md stays small, triggers on the phrases people say and points at the mapping; the README and sibling skills mention rookery', () => {

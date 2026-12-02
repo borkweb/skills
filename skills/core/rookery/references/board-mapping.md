@@ -78,3 +78,4 @@ Plain output is `rookery: <code>: <message>` on stderr, then `hint: <hint>`. Wit
 | `bridged_card`, `as_required` | Resolve | The exact `runs.mjs answer ... --by user` command; pass `--as user` when you relay the user's words |
 | `insecure_config`, `invalid_watcher`, `watcher_running` | Watchers | `rookery watch --check` |
 | `link_exists` | The `link` target is in the way | The path |
+| `internal` | An unexpected error that rookery does not name (exit 1) | Run again with `ROOKERY_DEBUG=1` and report the output |
