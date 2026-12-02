@@ -1,6 +1,6 @@
 // test_package.mjs — structural checks: manifests, imports, the errors table and the docs (C15a-C15d, C19g).
 import assert from 'node:assert';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,12 @@ test('all four manifests list rookery in alphabetical position and agree on one 
     assert.deepEqual([m.skills[i - 1], m.skills[i + 1]], ['./skills/core/review-security', './skills/core/session-budget']);
     assert.equal(m.version, manifests[0].version);
   }
+  // Gemini reads gemini-extension.json itself and does not expand ${CLAUDE_PLUGIN_ROOT}, so it is a real file that matches the
+  // Claude manifest in name, version, description and skills and carries no mcpServers (R12, C15a).
+  assert.ok(!lstatSync(join(ROOT, 'gemini-extension.json')).isSymbolicLink(), 'gemini-extension.json is a real file');
+  const [claude, , , gemini] = manifests;
+  for (const k of ['name', 'version', 'description', 'skills']) assert.deepEqual(gemini[k], claude[k], k);
+  assert.ok(!('mcpServers' in gemini), 'Gemini gets no MCP entry without proof of its format');
   assert.deepEqual(json('.claude-plugin/plugin.json').mcpServers, { rookery: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/skills/core/rookery/mcp.mjs'] } });
   assert.equal(json('.codex-plugin/plugin.json').mcpServers, './.mcp.codex.json');
   assert.ok(!existsSync(join(ROOT, '.mcp.json')), 'a repo-root .mcp.json would also be read as this repo\'s project config');
