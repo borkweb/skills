@@ -33,10 +33,8 @@ const DESK_ENV = ['BORK_RUNS_HOME', 'ORCHESTRATOR_HOME', 'ROOKERY_BRIDGE'];
 // into its panes (HERDR_SOCKET_PATH, HERDR_CLIENT_SOCKET_PATH, HERDR_SESSION, HERDR_BIN_PATH, HERDR_ENV, HERDR_WORKSPACE_ID,
 // HERDR_TAB_ID, HERDR_PANE_ID), and the herdr skill documents HERDR_ENV, HERDR_PANE_ID, HERDR_TAB_ID and HERDR_WORKSPACE_ID.
 // HERDR_HOME and HERDR_CONFIG_PATH move herdr's own directories. Nothing else with a HERDR_ prefix is forwarded.
-const HERDR_ENV_NAMES = ['HERDR_ENV', 'HERDR_SOCKET_PATH', 'HERDR_CLIENT_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_BIN_PATH', 'HERDR_WORKSPACE_ID', 'HERDR_TAB_ID', 'HERDR_PANE_ID', 'HERDR_HOME', 'HERDR_CONFIG_PATH'];
-// Read only by the stub herdr in skills/core/desk/testkit.mjs; no real herdr reads them and they are unset outside tests.
-const HERDR_STUB_NAMES = ['HERDR_STUB_LOG', 'HERDR_STUB_MODE', 'HERDR_STUB_AGENTS', 'HERDR_STUB_STATUS', 'HERDR_STUB_AGENT_MODE', 'HERDR_STUB_HELP', 'HERDR_STUB_HOOK', 'HERDR_STUB_RUNS', 'HERDR_STUB_LOCK_LOG', 'HERDR_STUB_LOCK_DIR', 'HERDR_STUB_SNAP_SRC', 'HERDR_STUB_TITLE'];
-const HERDR_NAMES = [...HERDR_ENV_NAMES, ...HERDR_STUB_NAMES];
+// The tests' stub herdr gets its settings from a file (rookery/testkit.mjs), so no test name belongs in this list.
+const HERDR_NAMES = ['HERDR_ENV', 'HERDR_SOCKET_PATH', 'HERDR_CLIENT_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_BIN_PATH', 'HERDR_WORKSPACE_ID', 'HERDR_TAB_ID', 'HERDR_PANE_ID', 'HERDR_HOME', 'HERDR_CONFIG_PATH'];
 
 function allow(env, names) {
   const out = {};

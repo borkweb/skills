@@ -1,6 +1,8 @@
 // testkit.mjs — fixtures for the rookery tests (not a test file). Every test builds its environment from scratch:
 // a temporary HOME, AGENT_HANDOFFS_DIR and ROOKERY_HOME, and a PATH without the live herdr (the desk testkit's stubs).
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newBox, NODE, stubPath } from '../desk/testkit.mjs';
@@ -19,10 +21,24 @@ export function newRook() {
   return b;
 }
 
+// watch gives herdr only named herdr variables, so the desk stub's HERDR_STUB_* settings cannot ride in the environment. A
+// wrapper herdr loads them from the file beside it, then requires the desk stub into the same process (a killed wrapper
+// leaves no child). One directory per distinct setting, so a watch still running never reads a later call's settings.
+function herdrWrapper(b, settings) {
+  const json = JSON.stringify(settings);
+  const dir = join(b.root, `herdr-${createHash('sha256').update(json).digest('hex').slice(0, 16)}`);
+  if (existsSync(join(dir, 'herdr'))) return dir;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'herdr-stub.json'), json);
+  writeFileSync(join(dir, 'herdr'), `#!/usr/bin/env node\nObject.assign(process.env, JSON.parse(require('node:fs').readFileSync(__dirname + '/herdr-stub.json', 'utf8')));\nrequire(${JSON.stringify(join(b.bin, 'herdr'))});\n`, { mode: 0o755 });
+  return dir;
+}
+
 // An undefined value in `extra` removes the variable.
 export function env(b, extra = {}) {
-  const e = { PATH: stubPath(b), HOME: b.home, AGENT_HANDOFFS_DIR: b.handoffs, BORK_RUNS_HOME: b.runs, ROOKERY_HOME: b.rk, ROOKERY_PROFILE: 'tester', HERDR_STUB_LOG: b.log, ...extra };
+  const e = { PATH: undefined, HOME: b.home, AGENT_HANDOFFS_DIR: b.handoffs, BORK_RUNS_HOME: b.runs, ROOKERY_HOME: b.rk, ROOKERY_PROFILE: 'tester', HERDR_STUB_LOG: b.log, ...extra };
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
+  if (!('PATH' in extra)) e.PATH = `${herdrWrapper(b, Object.fromEntries(Object.entries(e).filter(([k]) => k.startsWith('HERDR_STUB_'))))}:${stubPath(b)}`;
   return e;
 }
 

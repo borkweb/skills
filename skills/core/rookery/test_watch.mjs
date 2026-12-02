@@ -336,8 +336,7 @@ test('the herdr action and desk-start give their child only named herdr variable
   assert.equal(r.code, 0, r.err);
   const seen = JSON.parse(readFileSync(dump, 'utf8'));
   const herdrKeys = Object.keys(seen).filter((k) => k.startsWith('HERDR_')).sort();
-  // HERDR_STUB_LOG is the test kit's own variable for its stub herdr (a named test name in the list); the rest are herdr's.
-  assert.deepEqual(herdrKeys, ['HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_STUB_LOG', 'HERDR_WORKSPACE_ID'], 'the named herdr variables arrive, HERDR_EXTRA and HERDR_PLUGIN_CONTEXT_JSON do not');
+  assert.deepEqual(herdrKeys, ['HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_WORKSPACE_ID'],'the named herdr variables arrive, HERDR_EXTRA and HERDR_PLUGIN_CONTEXT_JSON do not');
   assert.ok(!('SECRET_MARKER' in seen) && !('ANTHROPIC_API_KEY' in seen));
   assert.ok(Object.keys(seen).every((k) => k.startsWith('HERDR_') || ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING'].includes(k)), `unexpected variables: ${Object.keys(seen)}`);
   // watch --check asks herdr about the pane with the same environment.
