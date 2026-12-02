@@ -20,7 +20,7 @@ rookery keeps Board's data model on one local SQLite file so a later move to Boa
 | New code `task_state` | | An operation that starts from a state it does not accept, by someone other than the holder, fails with `task_state` | Different | Board's list has no code for this case. |
 | Lease length | default and maximum 5 minutes | default 30 minutes, minimum 1 second, maximum 24 hours | Different | Board's lease assumes a process that renews it. An agent in a pane has no renewer. `tasks run` renews at one third of the lease. |
 | Claim object | `{ by, epoch, until }` plus a token | same; the `tasks` table stores only the SHA-256 of the token. The raw token is in the claim result and in `local_claims` | Different | The token never appears in a read. |
-| `local_claims` | | table `(profile, task_id, epoch, token, until)` shared by the CLI and the MCP server | Different | A task claimed through MCP can be completed through the CLI by the same profile with no epoch or token. |
+| `local_claims` | | table `(profile, task_id, epoch, token, until)` shared by the CLI and the MCP server | Different | A task claimed through MCP can be completed through the CLI by the same profile with no epoch or token. Codex gives the MCP server no session id, so there pass `as` on the claim and the same `--as` on the CLI. |
 | Proof | none | `rookery-proof@1` items: `command`, `file`, `url`, `note`; `verified` is set by rookery only; completing needs a command, file or url | Different | A handoff card is worth only what backs it. |
 | Cards | none | `rookery-handoff@1` block on a message; labels `rookery.card`, `rookery.status`, `rookery.inbox` | Different | |
 | Events | cursor, types, `wait` | same types plus `watcher.failed`; `events`, `tail`, `wait` | Same | Watcher cursor writes emit no event. |
@@ -64,7 +64,7 @@ Plain output is `rookery: <code>: <message>` on stderr, then `hint: <hint>`. Wit
 | `usage` | Bad flags or arguments (exit 2) | `rookery <verb> --help` |
 | `node_too_old` | Node below 22.13 | Install Node 22.13 or later |
 | `sqlite_unavailable` | Node 22.13 or later without `node:sqlite` (for example `--no-experimental-sqlite`) | Run rookery with a Node that has `node:sqlite` |
-| `store_unwritable` | The store cannot be opened or written | Use the rookery MCP tools |
+| `store_unwritable` | The store cannot be opened or written, or another process holds it past the busy wait | Use the rookery MCP tools; for a busy store, run the command again in a moment |
 | `store_too_new` | `user_version` is newer than this code | Update the bork plugin and restart the session |
 | `board_not_found` | Unknown board without `--ensure` | Add `--ensure` to create it |
 | `builder_refused` | A write while `OFFLOAD_HANDOFF` is set | Report through the offload handoff |

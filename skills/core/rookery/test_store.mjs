@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { newRook, rk, rkAsync, sleep } from './testkit.mjs';
+import { env, newRook, rk, rkAsync, sleep } from './testkit.mjs';
 
 const mode = (p) => (statSync(p).mode & 0o777).toString(8);
 
@@ -67,4 +67,22 @@ test('a Node without node:sqlite fails a write with sqlite_unavailable and exit 
   assert.equal(r.status, 1);
   assert.equal(JSON.parse(r.stderr).reason, 'sqlite_unavailable');
   assert.ok(!existsSync(join(b.rk, 'general.db')), 'nothing was created');
+});
+
+test('a store another process holds past the busy wait fails with a hint to run the command again, not to use MCP (N9)', async () => {
+  const b = newRook();
+  assert.equal(rk(b, ['post', 'c/x', 'seed']).code, 0);
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openStore } = await import('./lib/store.mjs');
+  const e = env(b);
+  const store = await openStore({ env: e, busyMs: 200 });
+  const holder = new DatabaseSync(join(b.rk, 'general.db'));
+  holder.exec('BEGIN IMMEDIATE');
+  try {
+    assert.throws(() => store.tx(() => {}), (err) => err.code === 'store_unwritable' && /run the command again/.test(err.hint) && !/MCP/.test(err.hint));
+  } finally {
+    holder.exec('ROLLBACK');
+    holder.close();
+    store.close();
+  }
 });

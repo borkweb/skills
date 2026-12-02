@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { env as deskEnv, mkRepo, mkRun, QOPTS, readRec, RUNS, run as deskRun } from '../desk/testkit.mjs';
+import { runSlug } from './lib/bridge.mjs';
 import { newRook, NODE, rk } from './testkit.mjs';
 
 const runs = (b, args, extra = {}) => deskRun(b, args, { ROOKERY_HOME: b.rk, ...extra });
@@ -202,4 +203,17 @@ test('tell still exits 3 on a failed delivery with the bridge on', () => {
   writeFileSync(join(x.b.runs, x.id, 'run.json'), JSON.stringify({ ...readRec(join(x.b.runs, x.id)), architect: { harness: 'claude', session_id: null, frontend: 'herdr', tab: 'w9:t7', pane: 'w9:p7' } }, null, 2));
   const r = runs(x.b, ['tell', x.id, '--message', 'more'], { HERDR_STUB_AGENTS: 'w9:p7', HERDR_STUB_MODE: 'prompt-live-blocked' });
   assert.deepEqual([r.code, r.out], [3, 'M1 recorded, not delivered (agent_blocked)\n']);
+});
+
+test('a run id over 64 characters becomes a valid channel segment, never one ending in an ellipsis or a dash (N7)', () => {
+  const SEGMENT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+  const cases = ['a'.repeat(100), `${'a'.repeat(63)}-${'b'.repeat(20)}`, `${'a'.repeat(62)}..${'b'.repeat(20)}`, '2026-12-01-Fix the Thing', '---', 'short-id'];
+  for (const id of cases) {
+    const slug = runSlug(id);
+    assert.match(slug, SEGMENT, id);
+    assert.ok(!slug.includes('…'), id);
+  }
+  assert.equal(runSlug(`${'a'.repeat(63)}-${'b'.repeat(20)}`), 'a'.repeat(63));
+  assert.equal(runSlug('short-id'), 'short-id');
+  assert.equal(runSlug('---'), 'run');
 });

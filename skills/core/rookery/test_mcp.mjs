@@ -100,3 +100,12 @@ test('rookery_card over MCP ignores internalLabels, extraBlocks and labels, so n
   assert.deepEqual(stored.labels, m.labels);
   assert.deepEqual(stored.blocks.map((x) => x.schema), ['rookery-handoff']);
 });
+
+test('the rookery_tasks description tells a client without a session id to pass as on a claim it finishes elsewhere (N8)', async () => {
+  const b = newRook();
+  const s = await mcpSession(b, [INIT(), { jsonrpc: '2.0', id: 2, method: 'tools/list' }]);
+  const tasks = s.replies[1].result.tools.find((t) => t.name === 'rookery_tasks');
+  assert.match(tasks.description, /Codex/);
+  assert.match(tasks.description, /pass as on a claim you will finish through the CLI/);
+  assert.ok(tasks.inputSchema.properties.as, 'as is a declared property');
+});

@@ -89,6 +89,8 @@ async function loadSqlite() {
 }
 
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// A lock another process holds is not a sandbox: the hint says to retry, not to switch to the MCP tools.
+const BUSY_HINT = 'another rookery process holds the store; run the command again in a moment';
 const isBusy = (e) => /locked|busy/i.test(String(e?.message)) || /BUSY|LOCKED/.test(String(e?.errstr ?? ''));
 
 // journal_mode switches can return SQLITE_BUSY without waiting on the busy handler; retry for a few seconds.
@@ -137,7 +139,7 @@ export class Store {
     try {
       retryBusy(() => this.db.exec('BEGIN IMMEDIATE'), this.busyMs);
     } catch (e) {
-      if (isBusy(e)) fail('store_unwritable', `the store is busy: ${e.message}`, 'use the rookery MCP tools');
+      if (isBusy(e)) fail('store_unwritable', `the store is busy: ${e.message}`, BUSY_HINT);
       throw e;
     }
     this.inTx = true;
@@ -180,7 +182,7 @@ export async function openStore({ env = process.env, board, ensure = false, crea
   } catch (e) {
     try { db?.close(); } catch { /* not open */ }
     if (e.code === 'ROOKERY' || e.exit) throw e;
-    fail('store_unwritable', `cannot open the store ${file}: ${e.code ?? e.message}`, 'use the rookery MCP tools');
+    fail('store_unwritable', `cannot open the store ${file}: ${e.code ?? e.message}`, isBusy(e) ? BUSY_HINT : 'use the rookery MCP tools');
   }
   const store = new Store(db, file, home, name);
   store.busyMs = busyMs;
@@ -194,7 +196,7 @@ export async function openStore({ env = process.env, board, ensure = false, crea
   } catch (e) {
     store.close();
     if (e.exit) throw e;
-    fail('store_unwritable', `cannot write the store ${file}: ${e.message}`, 'use the rookery MCP tools');
+    fail('store_unwritable', `cannot write the store ${file}: ${e.message}`, isBusy(e) ? BUSY_HINT : 'use the rookery MCP tools');
   }
   return store;
 }

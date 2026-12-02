@@ -15,7 +15,8 @@ const ACTOR = 'bridge:runs';
 const BUSY_MS = 1000;
 
 // The run id as one channel segment: lower case, each disallowed character becomes -.
-const runSlug = (id) => cut(String(id).toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^[^a-z0-9]+/, ''), 64) || 'run';
+// Cut to the segment length with slice, never `cut` (it ends with an ellipsis, which no channel segment allows), and end on a letter or digit.
+export const runSlug = (id) => String(id).toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 64).replace(/[^a-z0-9]+$/, '') || 'run';
 
 const keyOf = (id, rest) => {
   const key = `run:${id}:${rest}`;
