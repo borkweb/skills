@@ -110,6 +110,7 @@ export class Store {
     this.home = home;
     this.board = board;
     this.inTx = false;
+    this.busyMs = 5000;
     this.stmts = new Map();
   }
 
@@ -134,7 +135,7 @@ export class Store {
   tx(fn) {
     if (this.inTx) return fn();
     try {
-      retryBusy(() => this.db.exec('BEGIN IMMEDIATE'));
+      retryBusy(() => this.db.exec('BEGIN IMMEDIATE'), this.busyMs);
     } catch (e) {
       if (isBusy(e)) fail('store_unwritable', `the store is busy: ${e.message}`, 'use the rookery MCP tools');
       throw e;
@@ -175,13 +176,14 @@ export async function openStore({ env = process.env, board, ensure = false, crea
     chmodSync(file, 0o600);
     db = new DatabaseSync(file);
     db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}`);
-    retryBusy(() => db.exec('PRAGMA journal_mode=WAL'));
+    retryBusy(() => db.exec('PRAGMA journal_mode=WAL'), busyMs);
   } catch (e) {
     try { db?.close(); } catch { /* not open */ }
     if (e.code === 'ROOKERY' || e.exit) throw e;
     fail('store_unwritable', `cannot open the store ${file}: ${e.code ?? e.message}`, 'use the rookery MCP tools');
   }
   const store = new Store(db, file, home, name);
+  store.busyMs = busyMs;
   try {
     store.assertVersion();
     if (store.userVersion() === 0) {
