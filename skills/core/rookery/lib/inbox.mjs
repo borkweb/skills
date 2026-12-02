@@ -46,11 +46,20 @@ function bridgedClosed(env, m) {
   return false;
 }
 
-const answerCommand = (ctx, m, kind) => {
+// `run` and `q` are ordinary labels, so any writer could set them. A command is printed only when both are well formed
+// (RUN_ID is the grammar of runs.mjs ID_RE, desk/runs.mjs line 21; q is Q<n> as `ask` numbers questions) and both are quoted.
+const Q_ID = /^Q\d+$/;
+const shArg = (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? v : shq(v)); // a word the shell reads literally stays bare
+const answerCommand = (ctx, m) => {
   if (m.labels['rookery.source'] === 'runs' && m.labels.run) {
-    return m.labels.q
-      ? `node ${shq(RUNS_CLI)} answer ${m.labels.run} ${m.labels.q} --answer "<text>" --by user`
-      : `node ${shq(RUNS_CLI)} tell ${m.labels.run} --message "<text>"`;
+    const run = m.labels.run;
+    const q = m.labels.q;
+    if (typeof run !== 'string' || !RUN_ID.test(run) || run.includes('..') || (q !== undefined && !(typeof q === 'string' && Q_ID.test(q)))) {
+      return `no command: the run label on this card is not a valid run id; read it with ${cliPrefix(ctx.env)} read ${m.id}`;
+    }
+    return q
+      ? `node ${shq(RUNS_CLI)} answer ${shArg(run)} ${shArg(q)} --answer "<text>" --by user`
+      : `node ${shq(RUNS_CLI)} tell ${shArg(run)} --message "<text>"`;
   }
   return `${cliPrefix(ctx.env)} resolve ${m.id} --answer "<text>"`;
 };

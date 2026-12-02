@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { env as deskEnv, mkRepo, mkRun, QOPTS, readRec, run as deskRun } from '../desk/testkit.mjs';
-import { newRook, rk } from './testkit.mjs';
+import { as, inproc, newRook, rk } from './testkit.mjs';
 
 const runs = (b, args, extra = {}) => deskRun(b, args, { ROOKERY_HOME: b.rk, ...extra });
 const OFF = { ROOKERY_BRIDGE: '0' };
@@ -103,4 +103,30 @@ test('with ROOKERY_BOARD set to another board, inbox and brief still list an ope
   assert.deepEqual(listed.map((i) => [i.board, i.channel]), [['general', `runs/${id}`]]);
   const brief = rk(b, ['brief', '--json'], other).json();
   assert.deepEqual([brief.board, brief.inbox.map((i) => i.board)], ['other', ['general']]);
+});
+
+test('a hostile run or q label prints no runs.mjs command, and only the bridge can change them on a bridged card (B2)', async () => {
+  const { b, id } = bridged();
+  const [honest] = items(b);
+  assert.match(honest.answer, /^node '[^']+runs\.mjs' answer \S+ Q1 --answer "<text>" --by user$/);
+  // Another actor cannot relabel the card, set or unset.
+  for (const args of [['label', honest.id, 'run=x;touch${IFS}/tmp/pwn;#'], ['label', honest.id, 'q=Q9'], ['label', honest.id, '--unset', 'run']]) {
+    const r = as(b, 'claude:abcd1234', [...args, '--json']);
+    assert.equal(r.errJson().reason, 'message_not_owned', args.join(' '));
+  }
+  assert.equal(as(b, 'claude:abcd1234', ['label', honest.id, 'rookery.source=other', '--json']).errJson().reason, 'reserved_label');
+  assert.equal(items(b)[0].answer, honest.answer, 'the refused relabels changed nothing');
+  // A hostile value that got in anyway (a store written outside rookery) renders as no command at all.
+  const { store, close } = await inproc(b);
+  try {
+    for (const [run, q] of [['x;touch${IFS}/tmp/pwn;#', 'Q1'], [id, 'Q1; id'], [id, 'q1'], ['..', 'Q1'], ['a b', 'Q1']]) {
+      store.run('UPDATE messages SET labels = json_set(json_set(labels, \'$.run\', ?), \'$.q\', ?) WHERE id = ?', run, q, honest.id);
+      const [bad] = items(b);
+      assert.match(bad.answer, /^no command: /, `${run} ${q}`);
+      assert.ok(!/runs\.mjs|touch|;/.test(bad.answer.replace(/^no command: [^;]*; read it with /, '')), 'the note carries no label text');
+      const hint = as(b, 'user', ['resolve', honest.id, '--answer', 'x', '--json']).errJson();
+      assert.equal(hint.reason, 'bridged_card');
+      assert.match(hint.hint, /^no command: /);
+    }
+  } finally { close(); }
 });

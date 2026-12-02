@@ -117,6 +117,10 @@ export function labelMessage(ctx, id, { set = {}, unset = [], ifEq = {}, ifUnset
   return write(ctx, () => {
     const row = notDeleted(needMessage(ctx, id));
     const labels = jparse(row.labels, {});
+    // A bridged desk card names its run and question in `run` and `q`; only the bridge changes them.
+    if (labels['rookery.source'] === 'runs' && ctx.actor !== 'bridge:runs' && ['run', 'q'].some((k) => k in s || unset.includes(k))) {
+      fail('message_not_owned', `${id} mirrors a desk run; its run and q labels belong to the bridge`, 'answer the question in the run instead');
+    }
     for (const [k, v] of Object.entries(ifEq)) if (labels[k] !== v) fail('label_conflict', `${k} is ${labels[k] === undefined ? 'not set' : JSON.stringify(labels[k])}, not ${JSON.stringify(v)}`, 'read the message and retry');
     for (const k of ifUnset) if (k in labels) fail('label_conflict', `${k} is already set`, 'read the message and retry');
     const next = applyLabels(ctx, id, s, unset, { event: true });
