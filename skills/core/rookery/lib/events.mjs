@@ -73,5 +73,5 @@ export async function waitEvent(ctx, { after, filter = {}, timeoutMs }) {
   }
 }
 
-export const timeoutError = (what) => fail('timeout', `timeout: ${what}`, 'run the wait again; re-arm only on timeout');
+export const timeoutError = (what) => fail('timeout', what, 'run the wait again; re-arm only on timeout');
 export { parseDuration };
