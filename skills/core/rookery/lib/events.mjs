@@ -45,7 +45,7 @@ export function threadStart(ctx, id) {
 }
 
 // Sleep until the next poll; wake early at the earliest lease expiry so the sweep runs on time.
-async function tick(ctx, deadline) {
+export async function pause(ctx, deadline) {
   const lease = ctx.store.get("SELECT MIN(claim_until) AS u FROM tasks WHERE state = 'claimed'")?.u;
   const now = Date.now();
   let ms = POLL_MS;
@@ -69,7 +69,7 @@ export async function waitEvent(ctx, { after, filter = {}, timeoutMs }) {
       cursor = Math.max(cursor, scanned);
     }
     if (deadline !== undefined && Date.now() >= deadline) return null;
-    await tick(ctx, deadline);
+    await pause(ctx, deadline);
   }
 }
 

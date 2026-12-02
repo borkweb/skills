@@ -1,0 +1,194 @@
+// test_watch.mjs — watchers: template safety, config refusals, herdr failure shapes, retries, exec environment, --check, the runner lease.
+import assert from 'node:assert';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { barePath, calls, mkRepo, readRec } from '../desk/testkit.mjs';
+import { newRook, NODE, rk, rkAsync, sleep } from './testkit.mjs';
+
+const BACKOFF = { ROOKERY_WATCH_BACKOFF_MS: '0,0,0' };
+const herdrWatcher = (over = {}, action = {}) => ({ id: 'ci-failed', tail: 'ci/', types: ['message.posted'], action: { type: 'herdr', pane: 'w1:p2', text: 'rookery {{event.type}} {{message.id}} in {{message.channel}}', ...action }, ...over });
+function config(b, watchers, mode = 0o600) {
+  mkdirSync(b.rk, { recursive: true, mode: 0o700 });
+  const file = join(b.rk, 'watchers.json');
+  writeFileSync(file, JSON.stringify({ watchers }), { mode });
+  chmodSync(file, mode);
+  return file;
+}
+const watchOnce = (b, extra = {}, args = []) => rk(b, ['watch', '--once', '--from-start', '--json', ...args], { ...BACKOFF, ...extra });
+const types = (b) => rk(b, ['events', '--json']).json().events.map((e) => e.type);
+const prompts = (b) => calls(b).filter((c) => c[0] === 'agent' && c[1] === 'prompt');
+
+test('a label value outside the charset renders as a dash', () => {
+  const b = newRook();
+  const repo = mkRepo(b);
+  config(b, [
+    herdrWatcher({}, { text: 'rookery {{message.id}} state {{labels.state}}' }),
+    { id: 'desk', tail: 'ci/', action: { type: 'desk-start', repo, goal: 'investigate {{message.id}} state {{labels.state}}' } },
+  ]);
+  const hostile = 'Not Safe MARKERLABEL';
+  assert.equal(rk(b, ['schemas', 'create', 'note@1', '--file', '-'], {}, { input: '{"type":"object"}' }).code, 0);
+  const posts = [
+    rk(b, ['post', 'ci/a', 'MARKERTEXT in the message', '--label', `state=${hostile}`, '--json']).json().message.id,
+    rk(b, ['post', 'ci/a', '{"k":"MARKERBLOCK"}', '--schema', 'note@1', '--label', 'state=failure', '--json']).json().message.id,
+    rk(b, ['post', 'ci/a', 'no label at all', '--json']).json().message.id,
+  ];
+  const desk = { HERDR_ENV: '1', HERDR_PANE_ID: 'tw:p1', HERDR_WORKSPACE_ID: 'tw' };
+  const r = watchOnce(b, desk);
+  assert.equal(r.code, 0, r.err);
+  const lines = prompts(b).map((c) => c[3]);
+  assert.deepEqual(lines, [`rookery ${posts[0]} state -`, `rookery ${posts[1]} state failure`, `rookery ${posts[2]} state -`]);
+  assert.equal(r.err.split('\n').filter((l) => l.startsWith('rookery watch:')).length, 4, 'one stderr line for each dash, for both watchers');
+  const everything = readFileSync(b.log, 'utf8') + readdirSync(b.runs).map((d) => readFileSync(join(b.runs, d, 'run.json'), 'utf8')).join('');
+  assert.ok(!/MARKER/.test(everything), 'no message text, block data or hostile label reached herdr or a goal');
+  const goals = readdirSync(b.runs).map((d) => readRec(join(b.runs, d)).goal).sort();
+  assert.deepEqual(goals, [`investigate ${posts[0]} state -`, `investigate ${posts[1]} state failure`, `investigate ${posts[2]} state -`].sort());
+});
+
+test('an unknown template field fails with invalid_watcher', () => {
+  const b = newRook();
+  config(b, [herdrWatcher({}, { text: 'see {{message.text}}' })]);
+  const r = rk(b, ['watch', '--once', '--json']);
+  assert.equal(r.code, 1);
+  assert.equal(r.errJson().reason, 'invalid_watcher');
+  assert.match(r.errJson().message, /message\.text/);
+});
+
+test('every other config refusal fails with its code', () => {
+  const many = Array.from({ length: 33 }, (_, i) => herdrWatcher({ id: `w${i}` }));
+  const rows = [
+    ['a group-writable file', () => [[herdrWatcher()], 0o620], 'insecure_config'],
+    ['an other-writable file', () => [[herdrWatcher()], 0o602], 'insecure_config'],
+    ['an unknown action type', () => [[herdrWatcher({}, { type: 'shell' })]], 'invalid_watcher'],
+    ['33 watchers', () => [many], 'invalid_watcher'],
+    ['a bad watcher id', () => [[herdrWatcher({ id: 'Bad Id' })]], 'invalid_watcher'],
+    ['a pane with a leading dash', () => [[herdrWatcher({}, { pane: '-x' })]], 'invalid_watcher'],
+    ['a pane with a space', () => [[herdrWatcher({}, { pane: 'w1 p2' })]], 'invalid_watcher'],
+    ['a template inside exec argv', () => [[{ id: 'x', tail: 'ci/', action: { type: 'exec', argv: ['echo', '{{message.id}}'] } }]], 'invalid_watcher'],
+  ];
+  for (const [name, build, code] of rows) {
+    const b = newRook();
+    const [watchers, mode] = build();
+    config(b, watchers, mode);
+    const r = rk(b, ['watch', '--once', '--json']);
+    assert.equal(r.code, 1, name);
+    assert.equal(r.errJson().reason, code, name);
+  }
+});
+
+test('the herdr action counts each nudge failure shape as a failure and retries three times', () => {
+  const rows = [
+    ['a spawn error', { PATH: barePath() }, 0],
+    ['a non-zero exit', { HERDR_STUB_MODE: 'prompt-fail' }, 4],
+    ['exit 0 with agent_blocked', { HERDR_STUB_MODE: 'prompt-blocked' }, 4],
+    ['a JSON error body on stdout', { HERDR_STUB_MODE: 'prompt-error' }, 4],
+    ['a JSON error body on stderr', { HERDR_STUB_MODE: 'prompt-stderr-error' }, 4],
+    ['the live agent_blocked shape', { HERDR_STUB_MODE: 'prompt-live-blocked' }, 4],
+  ];
+  for (const [name, extra, attempts] of rows) {
+    const b = newRook();
+    config(b, [herdrWatcher()]);
+    rk(b, ['post', 'ci/x', 'event']);
+    assert.equal(watchOnce(b, extra).code, 0, name);
+    assert.ok(types(b).includes('watcher.failed'), name);
+    assert.equal(prompts(b).length, attempts, name);
+  }
+  const ok = newRook();
+  config(ok, [herdrWatcher()]);
+  rk(ok, ['post', 'ci/x', 'event']);
+  watchOnce(ok);
+  assert.deepEqual([types(ok).includes('watcher.failed'), prompts(ok).length], [false, 1]);
+});
+
+test('a failing action retries, then fails once into one open card, and a spawn error does not stop the watcher', async () => {
+  const b = newRook();
+  config(b, [
+    { id: 'broken', tail: 'ci/', action: { type: 'exec', argv: ['/nonexistent/program'] } },
+    herdrWatcher({ id: 'later' }),
+  ]);
+  rk(b, ['post', 'ci/x', 'first event']);
+  const run1 = watchOnce(b, { HERDR_STUB_MODE: 'prompt-fail' });
+  assert.equal(run1.code, 0, run1.err);
+  assert.equal(prompts(b).length, 4, 'the second watcher kept going after the first one failed');
+  const failures = rk(b, ['events', '--type', 'watcher.failed', '--json']).json().events;
+  assert.deepEqual(failures.map((e) => e.payload.watcher).sort(), ['broken', 'later']);
+  const cards = rk(b, ['read', 'rookery/watchers', '--json']).json().threads;
+  assert.equal(cards.length, 2, 'one open card for each watcher');
+  assert.ok(cards.every((t) => t.message.labels['rookery.inbox'] === 'open' && t.message.by.startsWith('watcher:')));
+  assert.equal(rk(b, ['inbox', '--json']).json().items.filter((i) => i.type === 'watcher').length, 2);
+
+  rk(b, ['post', 'ci/x', 'second event']);
+  watchOnce(b, { HERDR_STUB_MODE: 'prompt-fail' });
+  const after = rk(b, ['read', 'rookery/watchers', '--json']).json().threads;
+  assert.equal(after.length, 2, 'a second failure adds no card');
+  assert.deepEqual(after.map((t) => t.replyCount), [1, 1], 'it replies to the open card');
+  const cursor = rk(b, ['events', '--type', 'message.posted', '--channel', 'ci/', '--json']).json().events.at(-1).cursor;
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(b.rk, 'general.db'), { readOnly: true });
+  assert.ok(db.prepare("SELECT cursor FROM watchers WHERE id = 'later'").get().cursor >= cursor, 'the cursor moved past the failed event');
+  db.close();
+});
+
+test('a watcher ignores its own events, and exec gets the event and an allowlisted environment', () => {
+  const b = newRook();
+  const dump = join(b.root, 'exec-dump');
+  const script = join(b.root, 'exec.js');
+  mkdirSync(dump);
+  writeFileSync(script, `const fs = require('node:fs'); const stdin = fs.readFileSync(0, 'utf8'); fs.writeFileSync(${JSON.stringify(dump)} + '/' + process.env.ROOKERY_EVENT_CURSOR, JSON.stringify({ stdin, env: process.env }));`);
+  config(b, [{ id: 'ci-exec', tail: 'ci/', action: { type: 'exec', argv: [NODE, script] } }]);
+  const mine = rk(b, ['post', 'ci/x', 'written by the watcher itself'], { ROOKERY_PROFILE: 'watcher:ci-exec' }).out.trim();
+  const theirs = rk(b, ['post', 'ci/x', 'written by someone else', '--json']).json();
+  const sentinel = join(b.root, 'sentinel-run');
+  mkdirSync(sentinel);
+  writeFileSync(join(sentinel, 'run.json'), JSON.stringify({ state: 'running' }));
+  const r = watchOnce(b, { SECRET_MARKER: 'leak', ANTHROPIC_API_KEY: 'sk-secret', BORK_RUN_DIR: sentinel, BORK_RUN_ID: 'sentinel-run', GIT_DIR: '/bad' });
+  assert.equal(r.code, 0, r.err);
+  const files = readdirSync(dump);
+  assert.deepEqual(files, [String(theirs.cursor)], `only the other actor's event ran exec, not ${mine}`);
+  const got = JSON.parse(readFileSync(join(dump, files[0]), 'utf8'));
+  assert.equal(JSON.parse(got.stdin).message.id, theirs.message.id);
+  const keys = Object.keys(got.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING').sort();
+  assert.deepEqual(keys, ['AGENT_HANDOFFS_DIR', 'HOME', 'PATH', 'ROOKERY_EVENT_CURSOR', 'ROOKERY_EVENT_TYPE', 'ROOKERY_HOME', 'ROOKERY_MESSAGE_ID', 'ROOKERY_PROFILE']);
+  assert.deepEqual([got.env.ROOKERY_EVENT_TYPE, got.env.ROOKERY_MESSAGE_ID, got.env.ROOKERY_PROFILE, got.env.ROOKERY_EVENT_CURSOR], ['message.posted', theirs.message.id, 'watcher:ci-exec', String(theirs.cursor)]);
+});
+
+test('watch --check writes nothing, exits non-zero and prints one line for each problem', async () => {
+  const b = newRook();
+  rk(b, ['post', 'ci/x', 'seed']);
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(b.rk, 'general.db'), { readOnly: true });
+  const snapshot = () => ({ version: db.prepare('PRAGMA data_version').get().data_version, db: readFileSync(join(b.rk, 'general.db')).toString('hex'), events: db.prepare('SELECT COUNT(*) AS n FROM events').get().n });
+  const before = snapshot();
+  config(b, [herdrWatcher({ id: 'Bad Id' }), herdrWatcher({ id: 'two' }, { pane: '-x' }), herdrWatcher({ id: 'three' }, { text: '{{message.text}}' })]);
+  const bad = rk(b, ['watch', '--check']);
+  assert.equal(bad.code, 1);
+  assert.equal(bad.out.trim().split('\n').length, 3, bad.out);
+  config(b, [herdrWatcher()]);
+  const missing = rk(b, ['watch', '--check']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.out, /w1:p2 failed/);
+  const present = rk(b, ['watch', '--check'], { HERDR_STUB_AGENTS: 'w1:p2' });
+  assert.deepEqual([present.code, present.out.trim()], [0, 'ok: 1 watcher']);
+  assert.deepEqual(snapshot(), before);
+  db.close();
+});
+
+test('a second watch on the same board fails with watcher_running until the 60 s lease lapses', async () => {
+  const b = newRook();
+  config(b, [herdrWatcher()]);
+  const first = rkAsync(b, ['watch'], {}, { onStart: (p) => { b.watcher = p; } });
+  const { DatabaseSync } = await import('node:sqlite');
+  let held = null;
+  for (let i = 0; i < 100 && !held; i++) {
+    await sleep(50);
+    try { const db = new DatabaseSync(join(b.rk, 'general.db'), { readOnly: true }); held = db.prepare("SELECT until FROM runner WHERE name = 'watch'").get(); db.close(); } catch { /* not created yet */ }
+  }
+  assert.ok(held, 'the first watch holds the lease');
+  const second = rk(b, ['watch', '--once', '--json']);
+  assert.equal(second.errJson().reason, 'watcher_running');
+  b.watcher.kill('SIGKILL');
+  await first;
+  assert.equal(rk(b, ['watch', '--once', '--json']).errJson().reason, 'watcher_running', 'a killed watch leaves its lease until it lapses');
+  const later = new Date(held.until + 5000).toISOString();
+  assert.equal(rk(b, ['watch', '--once'], { ROOKERY_NOW: later }).code, 0, 'a new watch takes over the expired lease');
+});
