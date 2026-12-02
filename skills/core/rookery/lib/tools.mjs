@@ -75,7 +75,9 @@ export function makeServer(env, getClientName) {
       case 'rookery_resolve': return resolveItem(ctx, args.id, { answer: args.answer, dismiss: !!args.dismiss, note: args.note });
       case 'rookery_card': {
         const proof = await prepareProof(ctx, { items: args.proof ?? [], home });
-        return writeCard(ctx, { ...args, repoPath: args.repo, repo: slugOf(env, args), proofItems: proof.items, attachments: proof.attachments, idem: args.id, run: args.run });
+        // A fixed pick list, as cardOpts does for the CLI: internalLabels and extraBlocks are for in-process callers (the bridge) only.
+        const { channel, status, asked, did, question, options, recommendation, kind, next, branch, task, run } = args;
+        return writeCard(ctx, { channel, status, asked, did, question, options, recommendation, kind, next, branch, task, run, repoPath: args.repo, repo: slugOf(env, args), proofItems: proof.items, attachments: proof.attachments, idem: args.id });
       }
       case 'rookery_post': {
         const attachments = (args.attachments ?? []).map((a) => {
