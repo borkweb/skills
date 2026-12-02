@@ -68,7 +68,7 @@ Report the agent status for runs in progress: `list` shows `[agent working]`, `[
 
 A run is a run id or an absolute run dir. The run states are `running`, `needs-me`, `blocked`, `done` and `failed`.
 
-Runs mirror into rookery. After `ask`, `answer`, `withdraw` and a `set` that signals, `runs.mjs` writes a card to the rookery `general` board, so `rookery inbox` shows a run's open question next to every other handoff, and `runs.mjs answer` still answers it (`rookery resolve` refuses a bridged card). The mirror is one-way and best effort: if it fails, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output and exit code. `ROOKERY_BRIDGE=0` turns it off.
+Runs mirror into rookery. After `ask`, `answer`, `withdraw` and a `set` that signals, `runs.mjs` writes a card to the rookery `general` board, so `rookery inbox` shows a run's open question next to every other handoff, and `runs.mjs answer <run> Q<n> --answer <text> --by user` still answers it (`rookery resolve` refuses a bridged card). The mirror is one-way and best effort: if it fails, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output and exit code. `ROOKERY_BRIDGE=0` turns it off.
 
 ## Board (optional, Claude only)
 

@@ -10,7 +10,7 @@ allowed-tools:
 
 A local SQLite ledger with Vercel Board's data model: messages, threads, labels, tasks with claims, and events. Cards, an inbox and watchers sit on top. The data stays on this machine in `${AGENT_HANDOFFS_DIR:-~/.agent-handoffs}/rookery`. `references/board-mapping.md` lists each difference from Board and every error code.
 
-Run it as `node <skill dir>/rookery.mjs <verb>`, or as `rookery` after `rookery link`. Run `link` again after a plugin update, because the plugin cache path has a version in it. Codex inside its sandbox cannot open the store from a shell, so it uses the MCP tools (`rookery_brief`, `rookery_inbox`, `rookery_resolve`, `rookery_card`, `rookery_post`, `rookery_read`, `rookery_tasks`, `rookery_events`). `--run` proof is not available there.
+Run it as `node <skill dir>/rookery.mjs <verb>`, or as `rookery` after `rookery link`. Run `link` again after a plugin update, because the plugin cache path has a version in it. A shell inside a Codex sandbox may not be able to write the store (`store_unwritable`), so Codex uses the MCP tools (`rookery_brief`, `rookery_inbox`, `rookery_resolve`, `rookery_card`, `rookery_post`, `rookery_read`, `rookery_tasks`, `rookery_events`). `--run` proof is not available there.
 
 ## Decisions an agent can get wrong
 
@@ -27,5 +27,5 @@ Run it as `node <skill dir>/rookery.mjs <verb>`, or as `rookery` after `rookery 
 ## Landmines
 
 - `ROOKERY_REPO`, then a live `do` run's repo, then the git main worktree, then `<home>/repos.json`, then the directory name gives the repo slug. `brief` prints it. Add an alias in `repos.json` when two repos share a directory name.
-- A card needs a repo slug. Over MCP, pass `repo` as an absolute path.
+- A card with no channel goes to `cards/<repo slug>` and needs a slug (`no_repo` otherwise). Over MCP, pass `repo` as an absolute path.
 - Write results carry a `cursor`. Use it as `--after` to read only what is new.
