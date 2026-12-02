@@ -4,7 +4,7 @@
 // group or other; every child gets an explicit allowlisted environment, never process.env minus a denylist.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeCard } from './cards.mjs';
@@ -254,16 +254,25 @@ function leaseMs(env) {
 }
 
 function takeLease(ctx, holder, ms) {
+  const until = ctx.now() + ms;
   ctx.store.tx(() => {
     const row = ctx.store.get("SELECT holder, until FROM runner WHERE name = 'watch'");
     if (row && row.until > ctx.now() && row.holder !== holder) fail('watcher_running', 'another rookery watch holds this board', `stop it, or wait ${+(ms / 1000).toFixed(1)} s after it was killed`);
-    ctx.store.run("INSERT INTO runner (name, holder, until) VALUES ('watch', ?, ?) ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, until = excluded.until", holder, ctx.now() + ms);
+    ctx.store.run("INSERT INTO runner (name, holder, until) VALUES ('watch', ?, ?) ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, until = excluded.until", holder, until);
   });
+  return until;
 }
-const renewLease = (ctx, holder, ms) => ctx.store.tryTx(() => { ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", ctx.now() + ms, holder); });
+// Returns the new until, 'busy' when the store was locked (tryTx skipped it), or 'lost' when another watch holds the row.
+function renewLease(ctx, holder, ms) {
+  let changed = 0;
+  const until = ctx.now() + ms;
+  if (!ctx.store.tryTx(() => { changed = Number(ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", until, holder).changes); })) return 'busy';
+  return changed ? until : 'lost';
+}
+const leaseHeld = (ctx, holder) => ctx.store.get("SELECT holder FROM runner WHERE name = 'watch'")?.holder === holder;
 const dropLease = (ctx, holder) => { try { ctx.store.tx(() => { ctx.store.run("DELETE FROM runner WHERE name = 'watch' AND holder = ?", holder); }); } catch { /* the lease lapses on its own */ } };
 
-async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
+async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop, held }) {
   const ctx = makeCtx({ store: base.store, env: base.env, actor: `watcher:${w.id}` });
   const delays = backoffs(base.env);
   let state = ctx.store.get('SELECT cursor FROM watchers WHERE id = ?', w.id);
@@ -281,6 +290,7 @@ async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
       if (once && Number(r.cursor) > endCursor) return;
       const e = eventOf(r);
       if (matches(ctx, w, e)) {
+        if (!held()) return; // another watch took the lease between renewals: it delivers this event, not us
         const labels = messageOf(ctx, messageRow(ctx.store, e.message.id)).labels;
         let why = await attempt(w, e, labels, base.env, warn);
         for (let i = 0; why && !stop.now && i < delays.length; i++) { await sleep(delays[i]); if (stop.now) break; why = await attempt(w, e, labels, base.env, warn); }
@@ -321,23 +331,34 @@ export async function runWatch(c) {
   const ctx = c.ctx;
   const holder = randomBytes(8).toString('hex');
   const lease = leaseMs(c.env);
-  takeLease(ctx, holder, lease);
+  let until = takeLease(ctx, holder, lease);
   const stop = { now: false };
-  const renew = setInterval(() => { try { renewLease(ctx, holder, lease); } catch { /* retried on the next tick */ } }, Math.floor(lease / 3));
-  const quit = (code) => async () => {
+  const quit = (code, line) => async () => {
     if (stop.now) return;
     stop.now = true;
     clearInterval(renew);
+    // Synchronous, as process.exit follows and a piped stderr write could be lost; a failed write must not skip the cleanup.
+    if (line) try { writeSync(2, `${line}\n`); } catch { /* stderr is gone; the exit code still says it */ }
     await stopActions(2000);
     dropLease(ctx, holder);
     process.exit(code);
   };
+  // A lost lease means another watch may already deliver the same events: stop the actions as a signal does and exit 1.
+  const message = 'another rookery watch took the runner lease, or it lapsed before a renewal; this watch stopped';
+  const lost = quit(1, c.json ? JSON.stringify({ reason: 'watcher_running', message, hint: null, next: [] }) : `rookery: watcher_running: ${message}`);
+  const held = () => { if (stop.now) return false; if (leaseHeld(ctx, holder)) return true; lost(); return false; };
+  const renew = setInterval(() => {
+    let r = 'busy';
+    try { r = renewLease(ctx, holder, lease); } catch { /* counted as busy: retried on the next tick */ }
+    if (typeof r === 'number') until = r;
+    else if (r === 'lost' || ctx.now() >= until) lost(); // a skipped renewal is a loss only once the lease has run out
+  }, Math.floor(lease / 3));
   process.on('SIGINT', quit(130));
   process.on('SIGTERM', quit(143));
   const warn = (m) => process.stderr.write(`rookery watch: ${clean(m)}\n`);
   try {
     const endCursor = lastCursor(ctx.store);
-    await Promise.all(watchers.map((w) => runWatcher(ctx, w, { once: !!c.o.once, fromStart: !!c.o['from-start'], endCursor, warn, stop })));
+    await Promise.all(watchers.map((w) => runWatcher(ctx, w, { once: !!c.o.once, fromStart: !!c.o['from-start'], endCursor, warn, stop, held })));
   } finally {
     clearInterval(renew);
     dropLease(ctx, holder);

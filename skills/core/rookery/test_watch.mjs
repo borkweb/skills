@@ -222,6 +222,78 @@ test('a slow action holds up only its own watcher, and the runner lease keeps re
   assert.ok(!types(b).includes('watcher.failed'), 'the slow action exited 0 only because the fast one ran concurrently');
 });
 
+// A running watch with one exec watcher that leaves a file named for each message it delivers. It has delivered `first`.
+async function deliveringWatch(b, extra) {
+  const dump = join(b.root, 'delivered');
+  const script = join(b.root, 'deliver.js');
+  mkdirSync(dump);
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(dump)} + '/' + process.env.ROOKERY_MESSAGE_ID, '1');`);
+  config(b, [{ id: 'deliver', tail: 'ci/', action: { type: 'exec', argv: [NODE, script] } }]);
+  const w = { delivered: (id) => existsSync(join(dump, id)), post: (text) => rk(b, ['post', 'ci/x', text, '--json']).json().message.id };
+  const first = w.post('first');
+  w.pending = rkAsync(b, ['watch', '--from-start', '--json'], { ...BACKOFF, ...extra }, { onStart: (p) => { w.proc = p; } });
+  for (let i = 0; i < 100 && !w.delivered(first); i++) await sleep(50);
+  assert.ok(w.delivered(first), 'the watch delivered an event while it held the lease');
+  // The watch's result if it exits within ms; otherwise it is killed by its PID and the test fails.
+  w.exitWithin = async (ms, why) => {
+    const res = await Promise.race([w.pending, sleep(ms).then(() => null)]);
+    if (!res) { w.proc.kill('SIGKILL'); await w.pending; assert.fail(why); }
+    return res;
+  };
+  return w;
+}
+const lostLease = (res) => {
+  assert.equal(res.code, 1, res.err);
+  assert.equal(res.err.trim().split('\n').length, 1, res.err);
+  assert.equal(res.errJson().reason, 'watcher_running');
+};
+async function takeOver(b) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(b.rk, 'general.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  db.prepare("UPDATE runner SET holder = 'intruder', until = ? WHERE name = 'watch'").run(Date.now() + 60_000);
+  db.close();
+}
+
+test('a watch that loses its runner lease stops delivering and exits with watcher_running', async () => {
+  const b = newRook();
+  const w = await deliveringWatch(b, { ROOKERY_WATCH_LEASE_MS: '300' });
+  await takeOver(b);
+  await sleep(250); // more than one renewal (a third of the 300 ms lease)
+  const after = w.post('after the takeover');
+  lostLease(await w.exitWithin(2000, 'the watch kept running after another watch took its lease'));
+  await sleep(300);
+  assert.ok(!w.delivered(after), 'no event posted after the takeover was delivered');
+});
+
+test('a watch checks its lease before each delivery, so a takeover between renewals delivers nothing', async () => {
+  const b = newRook();
+  const w = await deliveringWatch(b, {}); // the 60 s lease: the next renewal is 20 s away
+  await takeOver(b);
+  const after = w.post('right after the takeover');
+  lostLease(await w.exitWithin(2000, 'the watch delivered after a takeover because no renewal had run yet'));
+  assert.ok(!w.delivered(after), 'the event posted after the takeover was not delivered');
+});
+
+test('a renewal skipped on a busy store is not a loss while the lease lasts, but a lapse is', async () => {
+  const b = newRook();
+  const w = await deliveringWatch(b, { ROOKERY_WATCH_LEASE_MS: '600' }); // renewed every 200 ms
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(b.rk, 'general.db'));
+  db.exec('PRAGMA busy_timeout=5000');
+  db.exec('BEGIN IMMEDIATE');
+  await sleep(250); // at least one renewal finds the lock held; the lease still has 150 ms or more
+  db.exec('ROLLBACK');
+  const kept = w.post('after a skipped renewal');
+  for (let i = 0; i < 40 && !w.delivered(kept); i++) await sleep(50);
+  assert.ok(w.delivered(kept), 'a busy renewal with time left on the lease did not stop the watch');
+  db.exec('BEGIN IMMEDIATE');
+  await sleep(1100); // past the lease's until with every renewal skipped
+  db.exec('ROLLBACK'); // before waiting: the exit drops the lease with a write
+  db.close();
+  lostLease(await w.exitWithin(2000, 'the watch kept running after its lease lapsed without a renewal'));
+});
+
 test('SIGTERM to watch stops a running exec action instead of orphaning it (N10)', async () => {
   const b = newRook();
   const pidFile = join(b.root, 'action.pid');
