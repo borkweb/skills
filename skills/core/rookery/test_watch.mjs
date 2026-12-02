@@ -322,26 +322,42 @@ test('SIGTERM to watch stops a running exec action instead of orphaning it (N10)
 test('the herdr action and desk-start give their child only named herdr variables, never a HERDR_ prefix match (N12)', () => {
   const b = newRook();
   const repo = mkRepo(b);
-  const dump = join(b.root, 'herdr-env.json');
+  const spyLog = join(b.root, 'herdr-spy.jsonl');
   const bin = join(b.root, 'herdr-spy');
   mkdirSync(bin);
-  // A herdr that records the environment it was started with. The tab-create answer is only what desk-start needs.
+  // A herdr that records each call's argv and environment. desk-start needs a pane from tab create; '{}' answers the rest.
+  const created = '{"result":{"root_pane":{"pane_id":"w9:p7","tab_id":"w9:t7","workspace_id":"w9"},"tab":{"tab_id":"w9:t7"},"type":"tab_created"}}';
   const stub = join(bin, 'herdr');
-  writeFileSync(stub, `#!/usr/bin/env node\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env)); process.stdout.write('{}');\n`);
+  writeFileSync(stub, `#!/usr/bin/env node\nconst fs = require('node:fs'); const argv = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(spyLog)}, JSON.stringify({ argv, env: process.env }) + '\\n'); process.stdout.write(argv[0] === 'tab' && argv[1] === 'create' && !argv.includes('--help') ? ${JSON.stringify(created)} : '{}');\n`);
   chmodSync(stub, 0o755);
+  const spied = () => readFileSync(spyLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const hostile = { HERDR_EXTRA: 'leak', HERDR_PLUGIN_CONTEXT_JSON: 'leak', SECRET_MARKER: 'leak', ANTHROPIC_API_KEY: 'sk-secret', HERDR_ENV: '1', HERDR_PANE_ID: 'tw:p1', HERDR_WORKSPACE_ID: 'tw' };
-  config(b, [herdrWatcher({}, { text: 'rookery {{message.id}}' })]);
+  config(b, [
+    herdrWatcher({}, { text: 'rookery {{message.id}}' }),
+    { id: 'desk', tail: 'ci/', action: { type: 'desk-start', repo, goal: 'investigate {{message.id}}' } },
+  ]);
   rk(b, ['post', 'ci/x', 'event']);
   const r = watchOnce(b, { ...hostile, PATH: `${bin}:${barePath()}` });
   assert.equal(r.code, 0, r.err);
-  const seen = JSON.parse(readFileSync(dump, 'utf8'));
-  const herdrKeys = Object.keys(seen).filter((k) => k.startsWith('HERDR_')).sort();
-  assert.deepEqual(herdrKeys, ['HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_WORKSPACE_ID'],'the named herdr variables arrive, HERDR_EXTRA and HERDR_PLUGIN_CONTEXT_JSON do not');
-  assert.ok(!('SECRET_MARKER' in seen) && !('ANTHROPIC_API_KEY' in seen));
+  assert.ok(!types(b).includes('watcher.failed'), 'both actions succeeded');
+  const all = spied();
+  const prompt = all.filter((c) => c.argv[0] === 'agent' && c.argv[1] === 'prompt');
+  const desk = all.filter((c) => c.argv[0] !== 'agent');
+  assert.equal(prompt.length, 1, 'the herdr action reached the spy');
+  assert.ok(desk.some((c) => c.argv[0] === 'tab' && c.argv[1] === 'create'), 'desk-start reached the spy');
+  for (const c of all) {
+    const herdrKeys = Object.keys(c.env).filter((k) => k.startsWith('HERDR_')).sort();
+    assert.deepEqual(herdrKeys, ['HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_WORKSPACE_ID'], `herdr ${c.argv.slice(0, 2).join(' ')}: the named herdr variables arrive, HERDR_EXTRA and HERDR_PLUGIN_CONTEXT_JSON do not`);
+    assert.ok(!('SECRET_MARKER' in c.env) && !('ANTHROPIC_API_KEY' in c.env), `herdr ${c.argv.slice(0, 2).join(' ')}`);
+  }
+  // The herdr action's child gets nothing but the base and herdr variables; desk-start's carries rookery's and desk's too.
+  const seen = prompt[0].env;
   assert.ok(Object.keys(seen).every((k) => k.startsWith('HERDR_') || ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING'].includes(k)), `unexpected variables: ${Object.keys(seen)}`);
   // watch --check asks herdr about the pane with the same environment.
-  rmSync(dump);
+  rmSync(spyLog);
   const chk = rk(b, ['watch', '--check'], { ...hostile, PATH: `${bin}:${barePath()}` });
   assert.ok(chk.code !== undefined);
-  assert.ok(!('HERDR_EXTRA' in JSON.parse(readFileSync(dump, 'utf8'))), 'the --check herdr call');
+  const got = spied().filter((c) => c.argv[0] === 'agent' && c.argv[1] === 'get');
+  assert.equal(got.length, 1, 'the --check herdr call reached the spy');
+  assert.ok(!('HERDR_EXTRA' in got[0].env) && !('HERDR_PLUGIN_CONTEXT_JSON' in got[0].env), 'the --check herdr call');
 });
