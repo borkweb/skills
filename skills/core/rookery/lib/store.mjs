@@ -133,6 +133,21 @@ export class Store {
     if (v > SCHEMA_VERSION) fail('store_too_new', `the store is schema version ${v}; this rookery knows ${SCHEMA_VERSION}`, 'Update the bork plugin and restart the session');
   }
 
+  // A write for work that has a next chance (the watcher's lease renewal): it never waits on a lock another process holds, so it
+  // cannot stall the event loop for the busy time. Returns false when the store was busy.
+  tryTx(fn) {
+    const was = this.busyMs;
+    this.busyMs = 0;
+    this.db.exec('PRAGMA busy_timeout=0');
+    try { this.tx(fn); return true; } catch (e) {
+      if (e.code === 'store_unwritable') return false;
+      throw e;
+    } finally {
+      this.busyMs = was;
+      this.db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(was))}`);
+    }
+  }
+
   // One write: BEGIN IMMEDIATE, re-read user_version, run fn, COMMIT. Nothing slow runs inside fn.
   tx(fn) {
     if (this.inTx) return fn();

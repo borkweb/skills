@@ -36,7 +36,7 @@ rookery keeps Board's data model on one local SQLite file so a later move to Boa
 | The user | `manage` on every channel | the actor `user` | Different | A convention, not access control: any local process can pass `--as user`. |
 | Builders | | a write with `OFFLOAD_HANDOFF` set fails with `builder_refused`; reads work | Different | An offload builder reports through its handoff. |
 | Storage | | WAL, `busy_timeout`, `user_version` 1, files `0600`, directories `0700` | Different | |
-| Watchers | | `rookery watch` with `herdr`, `desk-start` and `exec` actions, in `<home>/watchers.json` | Different | |
+| Watchers | | `rookery watch` with `herdr`, `desk-start` and `exec` actions, in `<home>/watchers.json` | Different | The runner lease is 60 s, renewed every 20 s. Two test hooks exist and are not for use: `ROOKERY_WATCH_BACKOFF_MS` (the three retry delays) and `ROOKERY_WATCH_LEASE_MS` (300 to 60000 ms; a shorter lease, renewed at a third of it). |
 | MCP | | `mcp.mjs`, eight tools | Different | |
 
 ## Not implemented

@@ -29,10 +29,18 @@ const BACKOFF_DEFAULT = [1000, 5000, 25000];
 const BASE_ENV = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'];
 const ROOKERY_ENV = ['ROOKERY_HOME', 'AGENT_HANDOFFS_DIR', 'ROOKERY_BOARD'];
 const DESK_ENV = ['BORK_RUNS_HOME', 'ORCHESTRATOR_HOME', 'ROOKERY_BRIDGE'];
+// The herdr variables a herdr child may see, by name. Source: `strings` on herdr 0.9.3 shows one list that herdr itself exports
+// into its panes (HERDR_SOCKET_PATH, HERDR_CLIENT_SOCKET_PATH, HERDR_SESSION, HERDR_BIN_PATH, HERDR_ENV, HERDR_WORKSPACE_ID,
+// HERDR_TAB_ID, HERDR_PANE_ID), and the herdr skill documents HERDR_ENV, HERDR_PANE_ID, HERDR_TAB_ID and HERDR_WORKSPACE_ID.
+// HERDR_HOME and HERDR_CONFIG_PATH move herdr's own directories. Nothing else with a HERDR_ prefix is forwarded.
+const HERDR_ENV_NAMES = ['HERDR_ENV', 'HERDR_SOCKET_PATH', 'HERDR_CLIENT_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_BIN_PATH', 'HERDR_WORKSPACE_ID', 'HERDR_TAB_ID', 'HERDR_PANE_ID', 'HERDR_HOME', 'HERDR_CONFIG_PATH'];
+// Read only by the stub herdr in skills/core/desk/testkit.mjs; no real herdr reads them and they are unset outside tests.
+const HERDR_STUB_NAMES = ['HERDR_STUB_LOG', 'HERDR_STUB_MODE', 'HERDR_STUB_AGENTS', 'HERDR_STUB_STATUS', 'HERDR_STUB_AGENT_MODE', 'HERDR_STUB_HELP', 'HERDR_STUB_HOOK', 'HERDR_STUB_RUNS', 'HERDR_STUB_LOCK_LOG', 'HERDR_STUB_LOCK_DIR', 'HERDR_STUB_SNAP_SRC', 'HERDR_STUB_TITLE'];
+const HERDR_NAMES = [...HERDR_ENV_NAMES, ...HERDR_STUB_NAMES];
 
-function allow(env, names, prefix = '') {
+function allow(env, names) {
   const out = {};
-  for (const [k, v] of Object.entries(env)) if (names.includes(k) || (prefix && k.startsWith(prefix))) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (names.includes(k)) out[k] = v;
   return out;
 }
 
@@ -137,15 +145,25 @@ function spawnOpts(env, extra = {}) {
 // Run argv with no shell and without blocking the event loop, so one slow action holds up only its own watcher and the
 // runner lease keeps renewing. Resolves with the shape spawnSync gave: { status, stdout, stderr, error? }.
 const MAX_ACTION_OUTPUT = 1024 * 1024;
+const live = new Set(); // the action children that are running now, so a signal to watch can stop them (N10)
+
+// SIGTERM every running action, give them up to `ms` to exit, then SIGKILL what is left.
+async function stopActions(ms) {
+  for (const c of live) c.kill('SIGTERM');
+  const until = Date.now() + ms;
+  while (live.size && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
+  for (const c of live) c.kill('SIGKILL');
+}
 function runAsync(cmd, args, { env, input = '', timeout = ACTION_TIMEOUT_MS }) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     let timer = null;
     let settled = false;
-    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); resolve({ stdout, stderr, ...r }); };
+    const finish = (r) => { if (settled) return; settled = true; clearTimeout(timer); if (child) live.delete(child); resolve({ stdout, stderr, ...r }); };
     let child;
     try { child = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (error) { finish({ status: null, error }); return; }
+    live.add(child);
     const keep = (cur, d) => (cur.length < MAX_ACTION_OUTPUT ? cur + d : cur);
     child.stdout?.on('data', (d) => { stdout = keep(stdout, d); });
     child.stderr?.on('data', (d) => { stderr = keep(stderr, d); });
@@ -162,11 +180,11 @@ async function attempt(w, event, labels, env, warn) {
   const a = w.action;
   if (a.type === 'herdr') {
     const line = render(a.text, event, labels, warn);
-    return herdrFailure(await runAsync('herdr', ['agent', 'prompt', a.pane, line], { env: allow(env, BASE_ENV, 'HERDR_') }));
+    return herdrFailure(await runAsync('herdr', ['agent', 'prompt', a.pane, line], { env: allow(env, [...BASE_ENV, ...HERDR_NAMES]) }));
   }
   if (a.type === 'desk-start') {
     const goal = render(a.goal, event, labels, warn);
-    const r = await runAsync(process.execPath, [DESK_RUNS, 'start', '--repo', a.repo, '--goal', goal], { env: allow(env, [...BASE_ENV, ...ROOKERY_ENV, ...DESK_ENV], 'HERDR_') });
+    const r = await runAsync(process.execPath, [DESK_RUNS, 'start', '--repo', a.repo, '--goal', goal], { env: allow(env, [...BASE_ENV, ...ROOKERY_ENV, ...DESK_ENV, ...HERDR_NAMES]) });
     return r.error ? (r.error.code || 'spawn failed') : r.status !== 0 ? `exit ${r.status}` : null;
   }
   const child = { ...allow(env, [...BASE_ENV, ...ROOKERY_ENV]), ROOKERY_EVENT_CURSOR: String(event.cursor), ROOKERY_EVENT_TYPE: event.type, ROOKERY_MESSAGE_ID: event.message?.id ?? '', ROOKERY_PROFILE: `watcher:${w.id}` };
@@ -228,7 +246,8 @@ function recordFailure(ctx, w, event, why) {
 
 // ---- the runner --------------------------------------------------------------------------------------------------------
 
-// ROOKERY_WATCH_LEASE_MS shortens the runner lease so a test need not wait a minute; the default is 60 s.
+// ROOKERY_WATCH_LEASE_MS is a test hook: it shortens the runner lease (300 to 60000 ms, default 60000) so a test need not wait a
+// minute. The lease is renewed at a third of its length without waiting on the store, so a short one does not lapse on a busy lock.
 function leaseMs(env) {
   const n = Number(env.ROOKERY_WATCH_LEASE_MS);
   return env.ROOKERY_WATCH_LEASE_MS !== undefined && Number.isInteger(n) && n >= 300 && n <= LEASE_DEFAULT_MS ? n : LEASE_DEFAULT_MS;
@@ -237,11 +256,11 @@ function leaseMs(env) {
 function takeLease(ctx, holder, ms) {
   ctx.store.tx(() => {
     const row = ctx.store.get("SELECT holder, until FROM runner WHERE name = 'watch'");
-    if (row && row.until > ctx.now() && row.holder !== holder) fail('watcher_running', 'another rookery watch holds this board', 'stop it, or wait 60 s after it was killed');
+    if (row && row.until > ctx.now() && row.holder !== holder) fail('watcher_running', 'another rookery watch holds this board', `stop it, or wait ${+(ms / 1000).toFixed(1)} s after it was killed`);
     ctx.store.run("INSERT INTO runner (name, holder, until) VALUES ('watch', ?, ?) ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, until = excluded.until", holder, ctx.now() + ms);
   });
 }
-const renewLease = (ctx, holder, ms) => ctx.store.tx(() => { ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", ctx.now() + ms, holder); });
+const renewLease = (ctx, holder, ms) => ctx.store.tryTx(() => { ctx.store.run("UPDATE runner SET until = ? WHERE name = 'watch' AND holder = ?", ctx.now() + ms, holder); });
 const dropLease = (ctx, holder) => { try { ctx.store.tx(() => { ctx.store.run("DELETE FROM runner WHERE name = 'watch' AND holder = ?", holder); }); } catch { /* the lease lapses on its own */ } };
 
 async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
@@ -264,7 +283,8 @@ async function runWatcher(base, w, { once, fromStart, endCursor, warn, stop }) {
       if (matches(ctx, w, e)) {
         const labels = messageOf(ctx, messageRow(ctx.store, e.message.id)).labels;
         let why = await attempt(w, e, labels, base.env, warn);
-        for (let i = 0; why && i < delays.length; i++) { await sleep(delays[i]); why = await attempt(w, e, labels, base.env, warn); }
+        for (let i = 0; why && !stop.now && i < delays.length; i++) { await sleep(delays[i]); if (stop.now) break; why = await attempt(w, e, labels, base.env, warn); }
+        if (stop.now) return; // a signal ended the action: leave the cursor so the next watch delivers this event
         if (why) recordFailure(ctx, w, e, why);
       }
       setCursor(Number(r.cursor));
@@ -284,7 +304,7 @@ function check(c, file) {
     const a = w.action;
     if (a.type !== 'exec') render(a.type === 'herdr' ? a.text : a.goal, sample, labelsOf(a.type === 'herdr' ? a.text : a.goal), () => {});
     if (a.type === 'herdr') {
-      const r = spawnSync('herdr', ['agent', 'get', a.pane], spawnOpts(allow(c.env, BASE_ENV, 'HERDR_'), { input: '' }));
+      const r = spawnSync('herdr', ['agent', 'get', a.pane], spawnOpts(allow(c.env, [...BASE_ENV, ...HERDR_NAMES]), { input: '' }));
       const why = r.error ? (r.error.code || 'spawn failed') : r.status !== 0 ? (errorOf(r.stdout) ?? errorOf(r.stderr) ?? `exit ${r.status}`) : errorOf(r.stdout);
       if (why) lines.push(`rookery watch --check: watcher ${w.id}: herdr agent get ${a.pane} failed (${cut(clean(why), 40)})`);
     }
@@ -304,7 +324,14 @@ export async function runWatch(c) {
   takeLease(ctx, holder, lease);
   const stop = { now: false };
   const renew = setInterval(() => { try { renewLease(ctx, holder, lease); } catch { /* retried on the next tick */ } }, Math.floor(lease / 3));
-  const quit = (code) => () => { stop.now = true; clearInterval(renew); dropLease(ctx, holder); process.exit(code); };
+  const quit = (code) => async () => {
+    if (stop.now) return;
+    stop.now = true;
+    clearInterval(renew);
+    await stopActions(2000);
+    dropLease(ctx, holder);
+    process.exit(code);
+  };
   process.on('SIGINT', quit(130));
   process.on('SIGTERM', quit(143));
   const warn = (m) => process.stderr.write(`rookery watch: ${clean(m)}\n`);

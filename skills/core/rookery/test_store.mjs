@@ -86,3 +86,25 @@ test('a store another process holds past the busy wait fails with a hint to run 
     store.close();
   }
 });
+
+test('tryTx, which the watcher lease renewal uses, gives up at once on a held lock and restores the busy wait (N11)', async () => {
+  const b = newRook();
+  assert.equal(rk(b, ['post', 'c/x', 'seed']).code, 0);
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openStore } = await import('./lib/store.mjs');
+  const store = await openStore({ env: env(b) }); // the default 5 s busy wait
+  const holder = new DatabaseSync(join(b.rk, 'general.db'));
+  holder.exec('BEGIN IMMEDIATE');
+  try {
+    const t0 = Date.now();
+    assert.equal(store.tryTx(() => {}), false, 'a held lock is not an error');
+    assert.ok(Date.now() - t0 < 1000, `tryTx waited ${Date.now() - t0} ms`);
+    assert.equal(store.busyMs, 5000);
+    assert.equal(store.db.prepare('PRAGMA busy_timeout').get().timeout, 5000, 'the busy wait is back for ordinary writes');
+  } finally {
+    holder.exec('ROLLBACK');
+    holder.close();
+  }
+  assert.equal(store.tryTx(() => {}), true, 'with no lock it commits');
+  store.close();
+});

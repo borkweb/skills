@@ -1,6 +1,6 @@
 // test_watch.mjs — watchers: template safety, config refusals, herdr failure shapes, retries, exec environment, --check, the runner lease.
 import assert from 'node:assert';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { barePath, calls, mkRepo, readRec } from '../desk/testkit.mjs';
@@ -186,6 +186,7 @@ test('a second watch on the same board fails with watcher_running until the 60 s
   assert.ok(held, 'the first watch holds the lease');
   const second = rk(b, ['watch', '--once', '--json']);
   assert.equal(second.errJson().reason, 'watcher_running');
+  assert.match(second.errJson().hint, /wait 60 s after it was killed/);
   b.watcher.kill('SIGKILL');
   await first;
   assert.equal(rk(b, ['watch', '--once', '--json']).errJson().reason, 'watcher_running', 'a killed watch leaves its lease until it lapses');
@@ -214,8 +215,62 @@ test('a slow action holds up only its own watcher, and the runner lease keeps re
   await sleep(1500); // longer than the whole lease, so only renewals keep it alive
   const second = rk(b, ['watch', '--once', '--json'], lease);
   assert.equal(second.errJson().reason, 'watcher_running', 'the lease was renewed while the action ran');
+  assert.match(second.errJson().hint, /wait 0\.9 s after it was killed/, 'the hint names the lease in force');
   const done = await first;
   assert.equal(done.code, 0, done.err);
   assert.ok(existsSync(gate), 'the fast watcher ran while the slow action was still running');
   assert.ok(!types(b).includes('watcher.failed'), 'the slow action exited 0 only because the fast one ran concurrently');
+});
+
+test('SIGTERM to watch stops a running exec action instead of orphaning it (N10)', async () => {
+  const b = newRook();
+  const pidFile = join(b.root, 'action.pid');
+  const script = join(b.root, 'long.js');
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+  config(b, [{ id: 'long', tail: 'ci/', action: { type: 'exec', argv: [NODE, script] } }]);
+  rk(b, ['post', 'ci/x', 'one event']);
+  let proc;
+  const pending = rkAsync(b, ['watch', '--once', '--from-start', '--json'], BACKOFF, { onStart: (p) => { proc = p; } });
+  for (let i = 0; i < 100 && !existsSync(pidFile); i++) await sleep(50);
+  assert.ok(existsSync(pidFile), 'the action started');
+  const childPid = Number(readFileSync(pidFile, 'utf8'));
+  proc.kill('SIGTERM');
+  const res = await pending;
+  assert.equal(res.code, 143, res.err);
+  for (let i = 0; i < 40; i++) { try { process.kill(childPid, 0); await sleep(50); } catch { break; } }
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, 'the action child is gone');
+  assert.ok(!types(b).includes('watcher.failed'), 'a signal is not an action failure');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(join(b.rk, 'general.db'), { readOnly: true });
+  const cursor = db.prepare("SELECT cursor FROM watchers WHERE id = 'long'").get().cursor;
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE cursor > ? AND type = 'message.posted'").get(cursor).n, 1, 'the cursor stayed before the event, so the next watch delivers it again');
+  db.close();
+});
+
+test('the herdr action and desk-start give their child only named herdr variables, never a HERDR_ prefix match (N12)', () => {
+  const b = newRook();
+  const repo = mkRepo(b);
+  const dump = join(b.root, 'herdr-env.json');
+  const bin = join(b.root, 'herdr-spy');
+  mkdirSync(bin);
+  // A herdr that records the environment it was started with. The tab-create answer is only what desk-start needs.
+  const stub = join(bin, 'herdr');
+  writeFileSync(stub, `#!/usr/bin/env node\nconst fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(dump)}, JSON.stringify(process.env)); process.stdout.write('{}');\n`);
+  chmodSync(stub, 0o755);
+  const hostile = { HERDR_EXTRA: 'leak', HERDR_PLUGIN_CONTEXT_JSON: 'leak', SECRET_MARKER: 'leak', ANTHROPIC_API_KEY: 'sk-secret', HERDR_ENV: '1', HERDR_PANE_ID: 'tw:p1', HERDR_WORKSPACE_ID: 'tw' };
+  config(b, [herdrWatcher({}, { text: 'rookery {{message.id}}' })]);
+  rk(b, ['post', 'ci/x', 'event']);
+  const r = watchOnce(b, { ...hostile, PATH: `${bin}:${barePath()}` });
+  assert.equal(r.code, 0, r.err);
+  const seen = JSON.parse(readFileSync(dump, 'utf8'));
+  const herdrKeys = Object.keys(seen).filter((k) => k.startsWith('HERDR_')).sort();
+  // HERDR_STUB_LOG is the test kit's own variable for its stub herdr (a named test name in the list); the rest are herdr's.
+  assert.deepEqual(herdrKeys, ['HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_STUB_LOG', 'HERDR_WORKSPACE_ID'], 'the named herdr variables arrive, HERDR_EXTRA and HERDR_PLUGIN_CONTEXT_JSON do not');
+  assert.ok(!('SECRET_MARKER' in seen) && !('ANTHROPIC_API_KEY' in seen));
+  assert.ok(Object.keys(seen).every((k) => k.startsWith('HERDR_') || ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', '__CF_USER_TEXT_ENCODING'].includes(k)), `unexpected variables: ${Object.keys(seen)}`);
+  // watch --check asks herdr about the pane with the same environment.
+  rmSync(dump);
+  const chk = rk(b, ['watch', '--check'], { ...hostile, PATH: `${bin}:${barePath()}` });
+  assert.ok(chk.code !== undefined);
+  assert.ok(!('HERDR_EXTRA' in JSON.parse(readFileSync(dump, 'utf8'))), 'the --check herdr call');
 });
