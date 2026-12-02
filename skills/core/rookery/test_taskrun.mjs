@@ -56,3 +56,13 @@ test('tasks run exits with the child code, completes on 0 with verified proof, f
   assert.equal(state(b, term), 'ready', 'the claim was released');
   assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, 'the child got SIGTERM');
 });
+
+test('tasks run with a command that cannot start gives the claim back at once (N5)', () => {
+  const b = newRook();
+  const id = mkTask(b);
+  const r = rk(b, ['tasks', 'run', id, '--', join(b.root, 'no-such-binary')]);
+  assert.equal(r.code, 2, r.err);
+  assert.match(r.err, /cannot run/);
+  assert.equal(state(b, id), 'ready', 'a spawn error released the claim');
+  assert.equal(rk(b, ['tasks', 'claim', id]).code, 0, 'another claimer can take it now');
+});

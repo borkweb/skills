@@ -45,8 +45,16 @@ export async function runTask(ctx, { id, ready, lease, labels, from, argv }) {
 
   if (lost) fail('claim_lost', `the claim on ${taskId} was lost while the command ran`, 'claim it again');
   if (signalled) { try { releaseTask(ctx, taskId, creds); } catch { /* the claim may have lapsed */ } return signalled; }
-  if (tooBig) fail('proof_too_large', 'the command output is over 25 MB', 'write a smaller output');
-  if (exit.error) fail('usage', `cannot run ${JSON.stringify(cut(argv[0], 60))}: ${exit.error.code ?? exit.error.message}`);
+  // Neither path may leave the task claimed until the lease runs out: a command that never ran gives the claim back, and a
+  // command whose output cannot be kept fails the task with the reason.
+  if (tooBig) {
+    try { failTask(ctx, taskId, `output over 25 MB: ${cut(argv.join(' '), 200)}`, { creds }); } catch { /* the claim may have lapsed */ }
+    fail('proof_too_large', 'the command output is over 25 MB', 'write a smaller output');
+  }
+  if (exit.error) {
+    try { releaseTask(ctx, taskId, creds); } catch { /* the claim may have lapsed */ }
+    fail('usage', `cannot run ${JSON.stringify(cut(argv[0], 60))}: ${exit.error.code ?? exit.error.message}`);
+  }
   const output = Buffer.concat(chunks);
   const att = storeBuffer(ctx.store.home, output, 'command-output.txt');
   const command = argv.join(' ');
