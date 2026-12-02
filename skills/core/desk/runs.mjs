@@ -163,15 +163,17 @@ function withLock(dir, fn) {
 const NOOP = Symbol('noop');
 
 // One locked read-modify-write. fn sees the already-incremented revision and may throw to refuse.
+// `from` is the state before fn ran, so the rookery bridge can tell when a run left blocked.
 function mutate(dir, fn, { touch = true } = {}) {
   return withLock(dir, () => {
     const rec = readRun(dir);
+    const from = rec.state;
     const at = nowIso();
     rec.revision += 1;
-    if (fn(rec, at) === NOOP) return { rec: readRun(dir), wrote: false };
+    if (fn(rec, at) === NOOP) return { rec: readRun(dir), wrote: false, from };
     if (touch) rec.updated_at = at;
     atomicWrite(recFile(dir), `${JSON.stringify(rec, null, 2)}\n`);
-    return { rec, wrote: true };
+    return { rec, wrote: true, from };
   });
 }
 
@@ -244,9 +246,10 @@ const signalled = (res) => res.wrote && res.rec.signal_revision === res.rec.revi
 
 // ---- rookery bridge ---------------------------------------------------------------------------
 //
-// ask, answer, withdraw and set mirror into the rookery ledger after they succeed. The commands return exit
-// codes, so each one leaves what the bridge needs here and main hands it over once the command is done. The
-// mirror is one-way and best effort: a failure prints one stderr line and never changes stdout or the exit code.
+// ask, answer, withdraw, set, tell, reopen and resume mirror into rookery (a separate tool) after they succeed,
+// through its CLI; rookery-bridge.mjs holds the mapping. The commands return exit codes, so each one leaves what
+// the bridge needs here and main hands it over once the command is done. The mirror is one-way and best effort:
+// a failure prints one stderr line and never changes stdout, the exit code or run.json.
 
 let bridgeInfo = null;
 
@@ -255,11 +258,10 @@ async function runBridge(cmd) {
   bridgeInfo = null;
   if (!info || process.env.ROOKERY_BRIDGE === '0') return;
   try {
-    const { bridge } = await import(new URL('../rookery/lib/bridge.mjs', import.meta.url));
-    await bridge(cmd, info, process.env);
+    const { mirror } = await import('./rookery-bridge.mjs');
+    mirror(cmd, info, process.env);
   } catch (e) {
-    const why = e?.code === 'ERR_MODULE_NOT_FOUND' ? 'module not found' : `${e?.code ? `${e.code}: ` : ''}${e?.message ?? e}`;
-    process.stderr.write(`rookery bridge: ${firstLine(why, 200)}\n`);
+    process.stderr.write(`rookery bridge: ${firstLine(`${e?.message ?? e}`, 200)}\n`);
   }
 }
 
@@ -370,12 +372,13 @@ function cmdResume(o) {
     if (rec.state === 'failed') { skipped.push(`${rec.id}: failed runs are final`); continue; }
     const closed = rec.state === 'done' || rec.state === 'blocked';
     if (o.continue && closed) {
-      mutate(dir, (r, at) => {
+      const res = mutate(dir, (r, at) => {
         refuseClosed(r, 'reopen');
         if (r.state === 'running') return NOOP;
         r.messages ??= [];
         reopenRec(r, o.note || 'reopened by resume', at);
       });
+      bridgeInfo = { dir, rec: res.rec, from: res.from };
       return report(dir, 'reopened');
     }
     if (rec.state === 'done') { skipped.push(`${rec.id}: done (pass --continue to reopen it)`); continue; }
@@ -415,7 +418,7 @@ function cmdSet(o, [arg]) {
   });
   if (signalled(res)) nudgeOrchestrator(dir, res.rec);
   if (res.wrote && o.state !== undefined && TERMINAL.has(res.rec.state)) spawnClean(dir);
-  bridgeInfo = { dir, rec: res.rec, signalled: signalled(res) };
+  bridgeInfo = { dir, rec: res.rec, signalled: signalled(res), from: res.from };
   out(o.json ? JSON.stringify(res.rec) : `${res.rec.id} ${res.rec.state}`);
 }
 
@@ -645,6 +648,7 @@ function cmdTell(o, [arg]) {
     if (rec.state === 'running') rec.history.push({ at, state: 'running', note: `message ${msg.id}` });
     else reopenRec(rec, `reopened by ${msg.id}`, at);
   });
+  bridgeInfo = { dir, rec: res.rec, from: res.from };
   const why = nudge(before.architect.pane, `bork run ${res.rec.id}: new instruction ${msg.id} from the user; read it with runs.mjs show ${res.rec.id}`, { warn: false });
   if (o.json) out(JSON.stringify({ message: msg, state: res.rec.state, delivered: !why }));
   else out(why ? `${msg.id} recorded, not delivered (${clean(why).slice(0, 40)})` : `${msg.id} sent`);
@@ -654,12 +658,13 @@ function cmdTell(o, [arg]) {
 function cmdReopen(o, [arg]) {
   const { dir, id } = resolveRun(arg);
   let isOpen = false;
-  mutate(dir, (rec, at) => {
+  const res = mutate(dir, (rec, at) => {
     refuseClosed(rec, 'reopen');
     if (rec.state === 'running') { isOpen = true; return NOOP; }
     rec.messages ??= [];
     reopenRec(rec, o.note || 'reopened', at);
   });
+  bridgeInfo = { dir, rec: res.rec, from: res.from };
   out(`${id} running${isOpen ? ' (already open)' : ''}`);
 }
 
@@ -695,7 +700,7 @@ function cmdAsk(o, [arg]) {
     else transition(rec, 'needs-me', `asked ${qid}`, at);
   });
   nudgeOrchestrator(dir, res.rec);
-  bridgeInfo = { dir, rec: res.rec, qid };
+  bridgeInfo = { dir, rec: res.rec, qid, from: res.from };
   out(qid);
 }
 
@@ -1014,7 +1019,7 @@ function launchScript({ id, dir, repo, model, sessionId, home }) {
   const prompt = `Read ${dir}/launch-prompt.md and follow it.`;
   const arch = ['claude', ...(model ? ['--model', model] : []), '--session-id', sessionId, prompt];
   const exp = [['BORK_RUN_ID', id], ['BORK_RUN_DIR', dir], ['BORK_RUNS_CLI', CLI_PATH], ['BORK_RUNS_HOME', home]];
-  for (const k of ['AGENT_HANDOFFS_DIR', 'ORCHESTRATOR_HOME', 'ROOKERY_HOME', 'ROOKERY_BRIDGE']) if (process.env[k]) exp.push([k, process.env[k]]);
+  for (const k of ['AGENT_HANDOFFS_DIR', 'ORCHESTRATOR_HOME', 'ROOKERY_HOME', 'ROOKERY_BRIDGE', 'ROOKERY_BIN']) if (process.env[k]) exp.push([k, process.env[k]]);
   return `#!/usr/bin/env bash
 # Generated by runs.mjs start for run ${id}. Runs inside the herdr tab.
 ${exp.map(([k, v]) => `export ${k}=${shq(v)}`).join('\n')}

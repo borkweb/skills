@@ -60,7 +60,6 @@
     "./skills/gstack/qa-only",
     "./skills/gstack/review"
   ],
-  "mcpServers": "./.mcp.codex.json",
   "interface": {
     "displayName": "bork",
     "shortDescription": "My Original and Collected skills, agents, commands, and hooks.",

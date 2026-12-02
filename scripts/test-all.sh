@@ -13,10 +13,11 @@
 #
 # Sentinels (K1): every child runs with an allowlisted environment, never this shell's own. The live run
 # and handoff pointers the child sees all lead into a fresh sentinel tree (a `running` run.json, a runs
-# home, a handoff file, the handoffs, orchestrator and repo-rules homes), and TMPDIR is a fresh directory.
-# After the groups, any added, removed or changed file in the sentinel tree (content hashes, not mtimes)
-# fails the run and is printed, as does any file left in that TMPDIR that names a sentinel path. HOME stays
-# real: git and the toolchains need it.
+# home, a handoff file, the handoffs, orchestrator, repo-rules and rookery homes), and TMPDIR is a fresh
+# directory. After the groups, any added, removed or changed file in the sentinel tree (content hashes, not
+# mtimes) fails the run and is printed, as does any file left in that TMPDIR that names a sentinel path. HOME
+# stays real: git and the toolchains need it. rookery would otherwise default to the real ~/.rookery, so
+# ROOKERY_HOME points into the sentinel tree too.
 #
 #   bash scripts/test-all.sh                      every group under the sentinel guard
 #   bash scripts/test-all.sh --guard -- <cmd>...  only <cmd>, under the same guard (the checker's self-test uses this)
@@ -44,7 +45,7 @@ make_sentinels() {
     running|done|failed) ;;
     *) echo "test-all: TEST_ALL_SENTINEL_STATE must be running, done or failed (self-test only); refusing to run" >&2; return 1 ;;
   esac
-  mkdir -p "$SENT/runs-home" "$SENT/handoffs" "$SENT/agent-handoffs" "$SENT/orchestrator" "$SENT/repo-rules" "$SENT/sentinel-run"
+  mkdir -p "$SENT/runs-home" "$SENT/handoffs" "$SENT/agent-handoffs" "$SENT/orchestrator" "$SENT/repo-rules" "$SENT/rookery" "$SENT/sentinel-run"
   printf 'sentinel handoff\n' > "$SENT/handoffs/h.md"
   cat > "$SENT/sentinel-run/run.json" <<EOF
 {
@@ -108,7 +109,7 @@ build_child_env() {
     "BORK_RUN_DIR=$SENT/sentinel-run" "BORK_RUN_ID=sentinel-run" "BORK_RUNS_HOME=$SENT/runs-home"
     "OFFLOAD_HANDOFF=$SENT/handoffs/h.md" "OFFLOAD_SESSION_ID=sentinel-session"
     "AGENT_HANDOFFS_DIR=$SENT/agent-handoffs" "ORCHESTRATOR_HOME=$SENT/orchestrator" "BORK_REPO_RULES_DIR=$SENT/repo-rules"
-    "TMPDIR=$SUITE_TMP" "PYTHONDONTWRITEBYTECODE=1"
+    "ROOKERY_HOME=$SENT/rookery" "TMPDIR=$SUITE_TMP" "PYTHONDONTWRITEBYTECODE=1"
   )
 }
 

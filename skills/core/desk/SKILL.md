@@ -68,7 +68,17 @@ Report the agent status for runs in progress: `list` shows `[agent working]`, `[
 
 A run is a run id or an absolute run dir. The run states are `running`, `needs-me`, `blocked`, `done` and `failed`.
 
-Runs mirror into rookery. After `ask`, `answer`, `withdraw` and a `set` that signals, `runs.mjs` writes a card to the rookery `general` board, so `rookery inbox` shows a run's open question next to every other handoff, and `runs.mjs answer <run> Q<n> --answer <text> --by user` still answers it (`rookery resolve` refuses a bridged card). The mirror is one-way and best effort: if it fails, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output and exit code. `ROOKERY_BRIDGE=0` turns it off.
+Runs mirror into [rookery](https://github.com/borkweb/rookery), a separate tool, when it is installed (integration 1.x): `ROOKERY_BIN`, else a `rookery` on PATH. After a command succeeds, `runs.mjs` (through `rookery-bridge.mjs`) runs the rookery CLI to write source cards (`source: bork-desk`) to the `general` board in channel `runs/<run>`, so `rookery inbox` shows a run's open question next to every other handoff. Answer it with `runs.mjs answer <run> Q<n> --answer <text> --by user`; `rookery resolve` refuses a source card.
+
+| Run event | rookery source card |
+|---|---|
+| `ask` Q\<n\> | `<run id>:Q<n>` written as `needs-decision` with the question, options and recommendation |
+| Q\<n\> answered (`--by` user or orchestrator) or withdrawn | that card closed with the answer, or `Withdrawn: <note>` |
+| `set` that signals `blocked` | `<run id>:run` written as `blocked`; the summary is its question |
+| leaving `blocked` for `running` or `needs-me` (`set`, `ask`, `tell`, `reopen`, `resume`) | `<run id>:run` closed |
+| `set` that signals `done` / `failed` | `<run id>:run` written as `done` (proof: `notes.md`, else `run.json`) or `failed`; each question card still open is closed |
+
+The mirror is one-way and best effort: with no rookery it does nothing; if rookery fails or takes over 3 s, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output, exit code and run record. `ROOKERY_BRIDGE=0` or `ROOKERY_READONLY` turns it off.
 
 ## Board (optional, Claude only)
 

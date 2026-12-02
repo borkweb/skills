@@ -43,11 +43,5 @@
 		"./skills/gstack/qa",
 		"./skills/gstack/qa-only",
 		"./skills/gstack/review"
-	],
-	"mcpServers": {
-		"rookery": {
-			"command": "node",
-			"args": ["${CLAUDE_PLUGIN_ROOT}/skills/core/rookery/mcp.mjs"]
-		}
-	}
+	]
 }
