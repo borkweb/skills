@@ -196,7 +196,7 @@ A slice is one coherent feature: everything a builder needs to make one capabili
      `plan-eng-review` (architecture/data flow/concurrency), `plan-design-review`
      (UI), `plan-devex-review` (a developer-facing contract: API/CLI/SDK/library/docs);
    - the slice's worktree and branch, pre-warmed: `git worktree add` it now, then
-     run the dependency install and the baseline gate suite inside it as a
+     run the dependency install and its scoped gates inside it as a
      background task, so the builder's first gate run is warm. When the lockfile
      is unchanged on the slice's base, link the main checkout's dependency
      directory instead of installing. `dispatch-slice.sh` reuses an existing

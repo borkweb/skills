@@ -72,11 +72,18 @@ runs.mjs resume --goal "<goal, verbatim>" [--repo "$PWD"] [--candidate <dir>]...
 ## Concurrency
 
 - Start work as soon as its inputs exist, and never wait on something that doesn't depend on it.
+- Work that builds on a branch that is still changing starts now, on that branch's newest head, and merges forward as the branch moves. Waiting for a base to settle is a hold, and so is waiting for a review or another lane to finish.
+- A question to the user holds only the work that depends on its answer. Everything else keeps running while the question is open.
+- Every hold the user did not ask for goes in your next message, in one line: what is held, what it waits on, and when it starts.
 - Run the independent reviewer, the background suite and your own pass at the same time, then join before fixing.
 - Run independent test gates concurrently only with verified resource isolation; serialize gates with shared or unknown resources. Record evidence and ownership in existing notes/briefs using [test-resources.md](references/test-resources.md), including dependency installs and static checks. Join prerequisites before final integration gates and acceptance.
 - Parallel writers need separate worktrees and modules that don't import each other. Use at most 3–4 lanes.
 - While an agent or suite runs, prepare the next step: its brief, a commit message, the PR body.
 - Never spend model turns on a wait. Wait in a shell loop run as a background task of the host, which a finished task wakes; a subagent's own background task does not wake it once its turn ends. Every wait has a deadline, and the host never ends a turn with agents in flight and no wait armed. **land batch** step 4 is the pattern.
+
+## Status
+
+When the user asks for status or why something is slow, open with three short lines: what is running now, what it waits on (with a time estimate), and what is held and why. Add detail only after them, and use a table only when the user asks for one.
 
 ## Finish
 

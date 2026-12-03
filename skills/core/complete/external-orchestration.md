@@ -151,15 +151,19 @@ reaches its first judgment, so its rejection reasons go into their specs before
 they dispatch. Slices of different shapes still all dispatch in the first turn. Each gets its own worktree, handoff doc, ledger row and bridge, from
 one `dispatch-slice.sh` call per slice (offload's *Dispatch*); the calls fit in a
 single Bash invocation, and their `NEXT` lines then run as background calls in the
-same response. Pre-warm the worktrees (install, baseline suite) while the spec
+same response. Pre-warm the worktrees (install, a baseline run of the scoped gates in
+[Gate scope](../do/references/pipelines.md#gate-scope)) while the spec
 reviewers run, so the builders' first gate runs are warm. Serialize only on a real
 file or dependency conflict for writers. For test gates and worktree pre-warming,
 follow [test gate resources](../do/references/test-resources.md): parallel gates
 require verified resource isolation recorded with ownership in the existing
 brief/ledger notes; shared or unknown resources serialize affected gates. Join
-prerequisites before final integration gates. A slice that waits for a sibling waits in `specced`,
-and you dispatch it in the turn the sibling's row goes terminal (for a sibling of the
-same brief shape, the turn it first reaches judgment). There is no
+prerequisites before final integration gates. A slice that builds on a sibling's code dispatches as soon as
+the sibling has committed the code it builds on, on the sibling's newest head, and
+merges the sibling forward as it changes; never wait for the sibling's row to go
+terminal. Only a slice that needs a ruling the sibling's review has not made yet
+waits in `specced`, and you dispatch it in the turn that ruling exists (for a sibling
+of the same brief shape, the turn it first reaches judgment). There is no
 turn-taking between slices and you never hold the fleet in your head.
 
 ### Each wake

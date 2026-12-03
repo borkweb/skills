@@ -43,6 +43,7 @@ BEFORE READY
 - (d) After two failed fixes for the same failing check, name the assumption both relied on and check it before a third try.
 - (e) Re-read the criteria (the `Acceptance:` lines at the end of this brief; with a handoff, the TRANSPORT step's `Frozen gates` copy, which also holds later rulings) and check each one against the code, the way the independent `review` will. Fix what you find. This pre-check is not acceptance. Do not grade your own work or change frozen gates.
 - While iterating, run the narrowest gate that covers the file you are editing. On a fresh dispatch, run the full frozen gate set once after your last edit and report that run.
+- Never run a whole test suite that takes over a minute or uses a shared resource (a sandbox, a database): CI runs it on the pushed head. Run the frozen gates and the tests of the code your change reaches.
 - A frozen gate you cannot run here (no access, no sandbox, wrong runtime version) is `NOT RUN` with the reason, never a pass.
 - Complete the authorized delivery steps before you report: commit as the `Authorization:` line allows, and nothing it prohibits. Then fill RETURNS.
 

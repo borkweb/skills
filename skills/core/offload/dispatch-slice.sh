@@ -17,7 +17,7 @@
 #   repo_root   the checkout the ledger belongs to ($PWD for the architect)
 #   worktree    the slice's worktree; created from <branch> (and --base, default
 #               HEAD) when absent, reused untouched when present (pre-warm it
-#               there: install dependencies, run the baseline suite)
+#               there: install dependencies, run the baseline gates)
 #   block_file  the filled builder brief (builder-template.md)
 #   --id        register/update this row in the session's ledger. Without it the
 #               script picks the row: a fresh dispatch reuses the newest
