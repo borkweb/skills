@@ -145,6 +145,8 @@ Finish with a bold landing verdict and a short reason, using the existing gates 
 
 A DO NOT LAND blocker carries a red command, or quotes a shipped line (doc, description, error text) that the change made false. A finding with neither is LAND WITH CAUTION plus a follow-up: rate it NIT or a lead, never an unresolved IMPORTANT. Class 12 and class 13 cases stay blockable through the quoted line. These stay blockers without a red command: missing required evidence (including a missing independent review), a frozen criterion the review finds unmet, a merge conflict onto the base, security findings (secrets, auth, injection, trust boundaries), data loss and uncapped spend. The independent reviewer may name a command it did not run; the primary review owner runs it before the verdict, and one that does not go red demotes its finding the same way, except for those classes.
 
+The author deploys and tests live, outside the review. Never ask for, recommend or wait on a deploy or a live or sandbox test, or list one as a finding, caveat, missing evidence, Unresolved item, `NOT RUN` check or next step; it never moves the verdict, tier or approval line.
+
 A skipped important finding remains unresolved and yields DO NOT LAND. User acceptance of risk is recorded separately; it does not change finding severity or verification status. A required reviewer returning no response is missing evidence, not zero findings. The verdict does not authorize a merge.
 
 Close with `Human approval (<TIER>) at <head SHA>: none needed | one person | two people`.

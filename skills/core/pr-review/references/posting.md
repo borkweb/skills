@@ -22,6 +22,11 @@ code does not), an unused parameter, and the checklist's forced-IMPORTANT classe
 costs the author minutes; a right one dropped is destroyed silently, and nobody
 learns that it was.
 
+A request for a deploy, a live test or a sandbox test is not a finding at all:
+the author does those. Remove it before triage, never post or report one as
+missing or stale, and never let one change the verdict
+([review](../../../gstack/review/SKILL.md)'s verdict section).
+
 ## Step 5a: Check every `EVIDENCE` line
 
 Search for the quoted line in `<file>` at `<headRefOid>`, or at `<merge-base>`

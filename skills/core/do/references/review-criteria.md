@@ -52,7 +52,7 @@ Enforced by: prose only
 
 Seen as: shapes the live API never returns, masked by both fakes; a schema the real upgraded data never had; one parser version behaving unlike another; a language runtime version returning a different status code; a web server stripping an auth header; one character disabling a rule in a real browser; a backend that returns an empty list where the fake returned nothing.
 
-Criterion: name the real runtime, version and data shape the slice will meet, and which fixture reproduces it. Check: at least one gate runs against the real shape or the CI version, not only the fake; record the version in the gate line.
+Criterion: name the real runtime, version and data shape the slice will meet, and which fixture reproduces it. Check: at least one gate runs against the real shape or the CI version, not only the fake; record the version in the gate line. A local or CI gate meets this; a server deploy or live test is never required.
 
 Enforced by: prose only
 

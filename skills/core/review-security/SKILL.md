@@ -43,7 +43,7 @@ For a branch, verify its target ref, record base SHA, HEAD and merge-base, and r
 
 Once scope is pinned, evaluate the Step 4 triggers. If any apply, start that independent pass in the background now and run Steps 2–3 while it works; join its results before Step 6 so its findings get the same verification and every fix gets one verification run.
 
-Default to report-only; applying a fix requires a fix request or existing authorization. Missing evidence limits the verdict.
+Default to report-only; applying a fix requires a fix request or existing authorization. Missing evidence limits the verdict. A deploy or live test is never required evidence; the author does those ([review](../../gstack/review/SKILL.md)'s verdict section).
 
 ## Step 2: Map existing controls, then pick the relevant pattern files
 

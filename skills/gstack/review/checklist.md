@@ -175,6 +175,7 @@ Zero findings is a valid outcome. Flag only what a senior engineer on this team 
 - "Test exercises multiple guards simultaneously" — that's fine
 - Eval threshold changes as a code-quality comment ("explain this value", "extract a constant") — these are tuned empirically and change constantly. This does not suppress Gate Integrity: a threshold, budget, timeout, retry or tolerance relaxed in a test, eval or CI file is read under Gate Integrity, and a cited measurement is marked verified or unverified but never removes the finding
 - Harmless no-ops
+- Whether the change was deployed to a server or tested live or on a sandbox, or how old such a test is; the author does those (see the verdict section of [SKILL.md](SKILL.md))
 - Anything already addressed in the diff you're reviewing — read the full diff before commenting
 - "Consider adding error handling" on a call whose errors the caller or framework already owns (error middleware, an error boundary, a top-level try/catch, an upstream `.catch`)
 - "Function too long" for an exhaustive `switch`, a config object, a test table or generated code — length is not complexity

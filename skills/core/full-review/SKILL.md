@@ -66,5 +66,6 @@ Apply `review`'s verdict gates to the merged list:
 - An unresolved IMPORTANT finding from any pass is **DO NOT LAND**.
 - An INCOMPLETE review or security pass is missing required evidence: **DO NOT LAND**, readiness unverified.
 - An UNAVAILABLE or INCOMPLETE harness review is a coverage gap: the verdict is **LAND WITH CAUTION** at best, with the gap named.
+- A deploy or live test is never required evidence, as `review`'s verdict section says. Drop any pass's request for one before merging.
 
 Close with `review`'s `Human approval` line. When the verdict is not SAFE TO LAND, name the next step in one line and do not start it: `do`'s **land** pipeline, with the unresolved IMPORTANT findings as its starting blockers.
