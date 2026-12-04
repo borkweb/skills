@@ -43,6 +43,19 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { basename, join } from 'node:path';
 import { DIR, hash, field } from './dir.mjs';
 import { UNMANAGED_PANE_CONSEQUENCE, verifyPane } from './pane.mjs';
+import { mirrorReview, mirrorSlice } from '../desk/waystone-bridge.mjs';
+
+function syncSliceCard(l, slice, prevState) {
+  if (!l?.run_dir) return;
+  try {
+    const runId = basename(l.run_dir);
+    const round = Math.max(1, (slice.history ?? []).filter((h) => h.state === 'dispatched').length);
+    mirrorSlice({ runId, dir: l.run_dir, repo: l.cwd, slice, round }, process.env);
+    if (slice.state !== prevState && (slice.state === 'accepted' || slice.state === 'rejected')) {
+      mirrorReview({ runId, dir: l.run_dir, repo: l.cwd, slice, round, verdict: slice.state === 'rejected' ? 'reject' : 'pass', note: slice.verdict || slice.note || '' }, process.env);
+    }
+  } catch { /* best-effort mirror */ }
+}
 
 // Slice lifecycle. The four terminal states are the point of the whole file:
 // without them a finished slice has nowhere to land and keeps reading as live.
@@ -194,7 +207,7 @@ function assertPane(pane, handoff) {
 // rejection.
 function applyFields(slice, f) {
   const before = slice.state;
-  for (const k of ['title', 'branch', 'cwd', 'handoff', 'pane', 'state', 'verdict', 'pr', 'note']) {
+  for (const k of ['title', 'branch', 'cwd', 'handoff', 'pane', 'state', 'verdict', 'pr', 'note', 'harness', 'model']) {
     if (f[k] !== undefined) slice[k] = f[k];
   }
   const t = nowIso();
@@ -253,12 +266,13 @@ export function addSlice(cwd, sessionId, fields) {
     die(`slice "${fields.id}" already exists in the ledger. Use: ledger set "${cwd}" ${fields.id} --state ...`);
   }
   const slice = applyFields(
-    { id: fields.id, title: '', branch: '', cwd: '', handoff: '', pane: '', state: 'specced', verdict: '', pr: '', note: '', history: [] },
+    { id: fields.id, title: '', branch: '', cwd: '', handoff: '', pane: '', state: 'specced', verdict: '', pr: '', note: '', harness: '', model: '', history: [] },
     fields,
   );
   l.slices.push(slice);
   l.updated = nowIso();
   writeAtomic(p, l);
+  syncSliceCard(l, slice, null);
   return slice;
 }
 
@@ -272,9 +286,11 @@ export function setSlice(cwd, sessionId, id, fields) {
   if (!slice) {
     die(`no slice "${id}" in the ledger. Known: ${l.slices.map((s) => s.id).join(', ') || '(none)'}`);
   }
+  const prevState = slice.state;
   applyFields(slice, fields);
   l.updated = nowIso();
   writeAtomic(p, l);
+  syncSliceCard(l, slice, prevState);
   return slice;
 }
 

@@ -168,3 +168,13 @@ test('a refused stop that fires Stop again counts one turn, and a late Stop writ
   write(b.stub, ['card', 'sessions/my-repo', '--status', 'done'], b.env, st);
   assert.equal(calls(b).length, before + 1);
 });
+
+test('headless and eval sessions are skipped by default unless BORK_SESSION_CARD_HEADLESS=1', async () => {
+  const b = box();
+  assert.equal(hook(b, stop(b), { CLAUDE_CODE_ENTRYPOINT: 'print' }).status, 0);
+  assert.equal(hook(b, stop(b), { BORK_EVAL: '1' }).status, 0);
+  assert.equal(hook(b, stop(b, { headless: true })).status, 0);
+  assert.equal(calls(b).length, 0);
+  assert.equal(hook(b, stop(b), { CLAUDE_CODE_ENTRYPOINT: 'print', BORK_SESSION_CARD_HEADLESS: '1' }).status, 0);
+  assert.equal(calls(b).length, 1);
+});

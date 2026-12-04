@@ -132,10 +132,18 @@ function runOf(env) {
   } catch { return null; }
 }
 
+export function isHeadless(input, env = {}) {
+  if (env.BORK_SESSION_CARD_HEADLESS === '1') return false;
+  if (input?.headless === true) return true;
+  if (env.BORK_EVAL === '1' || env.CLAUDE_CODE_NONINTERACTIVE === '1' || env.CODEX_NONINTERACTIVE === '1') return true;
+  if (env.CLAUDE_CODE_ENTRYPOINT === 'sdk-cli' || env.CLAUDE_CODE_ENTRYPOINT === 'print') return true;
+  return false;
+}
+
 // Updates the state file and returns the waystone argv, or null when the hook does nothing. The argv carries the state
 // file's path as .stateFile.
 export function prepare(input, env, now = new Date().toISOString()) {
-  if (env.BORK_SESSION_CARD === '0' || env.WAYSTONE_BRIDGE === '0' || readOnly(env)) return null;
+  if (env.BORK_SESSION_CARD === '0' || env.WAYSTONE_BRIDGE === '0' || readOnly(env) || isHeadless(input, env)) return null;
   const sess = sessionOf(input, env);
   if (!sess) return null;
   const ended = input.hook_event_name === 'SessionEnd';

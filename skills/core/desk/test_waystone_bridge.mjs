@@ -63,7 +63,10 @@ const askQ = (b, q = 'Which one?', rec = 'A', extra = {}) => rk(b, ['ask', b.id,
 const VERSION = ['version', '--json'];
 const TAIL = ['--name', 'general', '--json'];
 const RUNL = (b) => ['--run-id', b.id, '--label', `run=${b.id}`];
-const card = (b, ref, flags, labels = []) => ['card', b.channel, '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, '--asked', GOAL, ...flags, ...(b.repo ? ['--repo', b.repo] : []), ...RUNL(b), ...labels, ...TAIL];
+const card = (b, ref, flags, labels = []) => {
+  const meta = ref === 'run' ? ['--label', 'kind=run'] : ['--label', 'kind=question', '--label', `parent-ref=bork-desk:${b.id}:run`];
+  return ['card', b.channel, '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, '--asked', GOAL, ...flags, ...(b.repo ? ['--repo', b.repo] : []), ...RUNL(b), ...meta, ...labels, ...TAIL];
+};
 // The run card while the run runs or waits on the user.
 const live = (b, did = 'Running', flags = []) => card(b, 'run', ['--status', 'in-progress', '--did', did, ...flags]);
 const close = (b, ref, flag, text) => ['card', 'close', '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, flag, text, ...TAIL];
@@ -408,4 +411,15 @@ test('mirror closes the cards of a failed run\'s open questions instead of putti
   clear(b);
   ok(rk(b, ['mirror', b.id]));
   assert.deepEqual(argvs(b), [VERSION, close(b, 'Q1', '--note', 'Run failed'), card(b, 'run', ['--status', 'failed', '--did', 'gave up'])]);
+});
+
+test('runs.mjs stage records stages in run.json and mirrors stage label to waystone', () => {
+  const b = fresh();
+  clear(b);
+  ok(rk(b, ['stage', b.id, 'build', '--note', 'implementing slice 1']));
+  const rec = readRec(b.dir);
+  assert.equal(rec.stage, 'build');
+  assert.equal(rec.stages.length, 1);
+  assert.equal(rec.stages[0].stage, 'build');
+  assert.deepEqual(argvs(b), [VERSION, card(b, 'run', ['--status', 'in-progress', '--did', 'Running'], ['--label', 'stage=build'])]);
 });

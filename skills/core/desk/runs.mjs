@@ -16,6 +16,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const STATES = ['running', 'needs-me', 'blocked', 'done', 'failed'];
+const STAGES = ['plan', 'build', 'review', 'land'];
 const SIGNAL = new Set(['needs-me', 'blocked', 'done', 'failed']);
 const TERMINAL = new Set(['done', 'failed']);
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -1126,6 +1127,20 @@ function cmdStart(o) {
   else out(`${final.id}\ntab ${tab} "do: ${slug}" opened in workspace ${ws} (pane ${pane})`);
 }
 
+function cmdStage(o, [arg, stage]) {
+  if (!STAGES.includes(stage)) throw usageFail(`unknown stage ${JSON.stringify(stage)} (expected ${STAGES.join(', ')})`);
+  const { dir } = resolveRun(arg);
+  const res = mutate(dir, (r) => {
+    const at = nowIso();
+    r.stage = stage;
+    if (!Array.isArray(r.stages)) r.stages = [];
+    r.stages.push({ at, stage, ...(o.note ? { note: o.note } : {}) });
+  });
+  bridgeInfo = { dir, rec: res.rec, stage };
+  if (o.json) out(JSON.stringify(res.rec, null, 2));
+  else out(`${res.rec.id} stage=${stage}`);
+}
+
 // ---- argument parsing and dispatch ----------------------------------------------------------------
 
 const SPEC = {
@@ -1146,9 +1161,10 @@ const SPEC = {
   resume: { vals: ['repo', 'goal', 'goal-file', 'slug', 'note'], multi: ['candidate'], bools: ['continue', 'new', 'json'], pos: 0, run: cmdResume },
   clean: { bools: ['all', 'dry-run', 'json'], pos: (o) => (o.all ? 0 : 1), run: cmdClean },
   mirror: { bools: ['all', 'dry-run'], pos: (o, n) => (o.all ? 0 : n), run: cmdMirror },
+  stage: { vals: ['note'], bools: ['json'], pos: 2, run: cmdStage },
   escape: { vals: ['kind', 'ref', 'note', 'note-file'], pos: 1, run: cmdEscape },
 };
-const WRITERS = new Set(['init', 'set', 'ask', 'answer', 'withdraw', 'ack', 'claim', 'release', 'start', 'tell', 'reopen', 'resume', 'clean', 'escape']);
+const WRITERS = new Set(['init', 'set', 'stage', 'ask', 'answer', 'withdraw', 'ack', 'claim', 'release', 'start', 'tell', 'reopen', 'resume', 'clean', 'escape']);
 const USAGE = `usage: runs.mjs <${Object.keys(SPEC).join('|')}> [args]  (spec: skills/core/desk/SKILL.md)`;
 
 // An option takes the next token as its value whatever it looks like: goals may start with "-".

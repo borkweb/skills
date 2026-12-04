@@ -106,11 +106,17 @@ export function plan(cmd, info, env = {}) {
   const calls = [];
   const sess = BINDS.has(cmd) ? sessionOf(env) : null;
   const bind = sess ? ['--label', `harness=${sess.harness}`, '--label', `session=${sess.session}`] : [];
+  const run = refOf(rec.id, 'run');
+  const runMeta = [
+    '--label', 'kind=run',
+    ...(rec.stage ? ['--label', `stage=${clip(rec.stage, 64)}`] : []),
+    ...(typeof rec.task === 'string' && /^msg_[0-9a-z]+$/.test(rec.task) ? ['--label', `parent=${rec.task}`] : []),
+    ...bind,
+  ];
   const questionCard = (q) => card(refOf(rec.id, q.id), [
     '--status', 'needs-decision', '--did', `Asked ${q.id}`, '--question', clip(q.question, MAX_TEXT),
     '--options', JSON.stringify(q.options ?? []), '--recommendation', q.recommendation,
-  ]);
-  const run = refOf(rec.id, 'run');
+  ], ['--label', 'kind=question', '--label', `parent-ref=${SOURCE}:${run}`]);
   const summary = String(rec.summary ?? '').trim();
   const next = rec.delivery ? ['--next', clip(rec.delivery, 2000)] : [];
   const did = clip(summary || `run ${rec.state}`, 4000);
@@ -121,16 +127,21 @@ export function plan(cmd, info, env = {}) {
       const at = Date.parse(rec.updated_at ?? '');
       const idle = cmd === 'sync' && Number.isFinite(at) && Date.now() - at > STALE_MS ? ` (no activity since ${rec.updated_at})` : '';
       const text = rec.state === 'needs-me' && open.length ? `Waiting on you: ${open.join(', ')}` : 'Running';
-      return card(run, ['--status', 'in-progress', '--did', `${text}${idle}`, ...next], bind);
+      return card(run, ['--status', 'in-progress', '--did', `${text}${idle}`, ...next], runMeta);
     }
-    if (rec.state === 'blocked') return card(run, ['--status', 'blocked', '--did', did, '--question', clip(summary || `Run ${rec.id} is blocked.`, MAX_TEXT), ...next], bind);
+    if (rec.state === 'blocked') return card(run, ['--status', 'blocked', '--did', did, '--question', clip(summary || `Run ${rec.id} is blocked.`, MAX_TEXT), ...next], runMeta);
     if (rec.state === 'done') {
       const notes = join(dir, 'notes.md');
-      return card(run, ['--status', 'done', '--did', did, '--proof-file', existsSync(notes) ? notes : join(dir, 'run.json'), ...next], bind);
+      return card(run, ['--status', 'done', '--did', did, '--proof-file', existsSync(notes) ? notes : join(dir, 'run.json'), ...next], runMeta);
     }
-    if (rec.state === 'failed') return card(run, ['--status', 'failed', '--did', did, ...next], bind);
+    if (rec.state === 'failed') return card(run, ['--status', 'failed', '--did', did, ...next], runMeta);
     return null;
   };
+
+  if (cmd === 'stage') {
+    const c = stateCard();
+    return c ? [c] : [];
+  }
 
   if (FULL.has(cmd)) {
     // A done or failed run's open questions are moot: close their cards rather than put them back in the inbox.
@@ -228,4 +239,64 @@ export function mirror(cmd, info, env = process.env) {
     if (ignore.includes(f.reason)) continue;
     throw new Error(f.text);
   }
+}
+
+export function mirrorSlice({ runId, dir, repo, slice, round = 1 }, env = process.env) {
+  if (!runId || !slice?.id || readOnly(env) || env.WAYSTONE_BRIDGE === '0') return;
+  const bin = findWaystone(env);
+  if (!bin) return;
+  const statusMap = { accepted: 'done', merged: 'done', rejected: 'failed', abandoned: 'failed', blocked: 'blocked' };
+  const status = statusMap[slice.state] ?? 'in-progress';
+  const ref = refOf(runId, `slice:${slice.id}`);
+  const runRef = refOf(runId, 'run');
+  const args = [
+    'card', `runs/${runSlug(runId)}`, '--source', 'bork-slice', '--source-ref', ref,
+    '--asked', clip(slice.title || `Slice ${slice.id}`, 2000),
+    '--status', status,
+    '--did', clip(slice.verdict || `Slice ${slice.id}: ${slice.state}`, 4000),
+    ...(status === 'blocked' ? ['--question', clip(slice.note || `Slice ${slice.id} is blocked.`, MAX_TEXT)] : []),
+    ...(status === 'done' && slice.handoff && existsSync(slice.handoff) ? ['--proof-file', slice.handoff] : status === 'done' ? ['--url', 'https://waystone.invalid/slice/done'] : []),
+    ...(repo ? ['--repo', repo] : []),
+    '--run-id', clip(runId, 256),
+    '--label', `run=${clip(runId, 252)}`,
+    '--label', 'kind=slice',
+    '--label', `slice=${clip(slice.id, 128)}`,
+    '--label', `round=${round}`,
+    '--label', `parent-ref=${SOURCE}:${runRef}`,
+    ...(slice.harness ? ['--label', `harness=${clip(slice.harness, 64)}`] : []),
+    ...(slice.model ? ['--label', `model=${clip(slice.model, 128)}`] : []),
+    '--name', 'general', '--json',
+  ];
+  const opts = { env, cwd: dir || process.cwd(), deadline: Date.now() + TIMEOUT_MS };
+  if (checkVersion(bin, opts)) return;
+  spawnWaystone(bin, args, opts);
+}
+
+export function mirrorReview({ runId, dir, repo, slice, round = 1, verdict = 'pass', note = '' }, env = process.env) {
+  if (!runId || !slice?.id || readOnly(env) || env.WAYSTONE_BRIDGE === '0') return;
+  const bin = findWaystone(env);
+  if (!bin) return;
+  const ref = refOf(runId, `slice:${slice.id}:r${round}`);
+  const sliceRef = refOf(runId, `slice:${slice.id}`);
+  const args = [
+    'card', `runs/${runSlug(runId)}`, '--source', 'bork-review', '--source-ref', ref,
+    '--asked', clip(`Review slice ${slice.id} (round ${round})`, 2000),
+    '--status', verdict === 'reject' ? 'failed' : 'done',
+    '--did', clip(note || `Review ${verdict}`, 4000),
+    ...(verdict !== 'reject' ? ['--url', 'https://waystone.invalid/review/pass'] : []),
+    ...(repo ? ['--repo', repo] : []),
+    '--run-id', clip(runId, 256),
+    '--label', `run=${clip(runId, 252)}`,
+    '--label', 'kind=review',
+    '--label', `slice=${clip(slice.id, 128)}`,
+    '--label', `round=${round}`,
+    '--label', `verdict=${verdict}`,
+    '--label', `parent-ref=bork-slice:${sliceRef}`,
+    ...(slice.harness ? ['--label', `harness=${clip(slice.harness, 64)}`] : []),
+    ...(slice.model ? ['--label', `model=${clip(slice.model, 128)}`] : []),
+    '--name', 'general', '--json',
+  ];
+  const opts = { env, cwd: dir || process.cwd(), deadline: Date.now() + TIMEOUT_MS };
+  if (checkVersion(bin, opts)) return;
+  spawnWaystone(bin, args, opts);
 }
