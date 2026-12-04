@@ -25,6 +25,9 @@ if (a[0] === 'version') {
 }
 const close = a[0] === 'card' && a[1] === 'close';
 if (m.hang) setInterval(() => {}, 1000);
+else if (m.slowMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, m.slowMs); process.stdout.write('{"message":{"id":"msg_stub"}}\\n'); }
+else if (m.bigOut) process.stdout.write('x'.repeat(3 * 1024 * 1024));
+else if (m.selfKill) process.kill(process.pid, 'SIGTERM');
 else if (close && m.close) fail(m.close);
 else if (!close && m.card) fail(m.card);
 else process.stdout.write('{"message":{"id":"msg_stub"}}\\n');
@@ -222,9 +225,33 @@ test('a rookery that hangs is killed after the timeout with one stderr line and 
   const t0 = Date.now();
   const r = askQ(b);
   const took = Date.now() - t0;
-  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', 'rookery bridge: rookery card timed out after 3 s\n']);
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "rookery bridge: rookery card timed out: the bridge's 3 s limit ran out\n"]);
   assert.ok(took < 10_000, `took ${took} ms`);
   assert.equal(readRec(b.dir).state, 'needs-me');
+});
+
+test('one 3 s limit covers all the calls of one command: slow calls stop with one line, not 3 s each', () => {
+  const b = fresh();
+  for (const q of ['One?', 'Two?', 'Three?']) ok(askQ(b, q));
+  mode(b, { slowMs: 2000 });
+  clear(b);
+  const t0 = Date.now();
+  const f = rk(b, ['set', b.id, '--state', 'failed']);
+  const took = Date.now() - t0;
+  assert.deepEqual([f.code, f.out], [0, `${b.id} failed\n`]);
+  assert.match(f.err, /^rookery bridge: rookery card close timed out: the bridge's 3 s limit ran out\n$/);
+  assert.ok(took < 5_000, `took ${took} ms; four calls at 2 s each would take 8 s`);
+  assert.equal(readRec(b.dir).state, 'failed');
+});
+
+test('only a timeout says timed out: output too large and a signal death name their own cause', () => {
+  const b = fresh();
+  mode(b, { bigOut: true });
+  const big = askQ(b);
+  assert.deepEqual([big.code, big.out, big.err], [0, 'Q1\n', 'rookery bridge: rookery card failed: ENOBUFS\n']);
+  mode(b, { selfKill: true });
+  const killed = askQ(b, 'Again?');
+  assert.deepEqual([killed.code, killed.out, killed.err], [0, 'Q2\n', 'rookery bridge: rookery card was killed by SIGTERM\n']);
 });
 
 test('an incompatible or unreadable integration version prints one line once and calls nothing else', () => {

@@ -23,7 +23,7 @@ How bork uses it:
 
 - desk's `runs.mjs` mirrors run questions and blocked, done and failed runs as source cards (`source: bork-desk`, channel `runs/<run>`). Answer a run's question with `runs.mjs answer <run> Q<n> --answer <t> --by user`, never `rookery resolve`.
 - Offload builders get `ROOKERY_READONLY=1`: they read, never write.
-- An exec watcher can start a run: argv `["node", "<abs path>/runs.mjs", "start", "--repo", "<abs path>", "--goal", "<fixed text>"]`. An exec argv is fixed text (no templates); the event reaches the child as JSON on stdin.
-- Fleet workers can claim rookery tasks.
+- A watcher cannot start a desk run directly: `runs.mjs start` needs herdr, and an exec watcher's child gets only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and the rookery variables. Use a herdr watcher that prompts a coordinating session's pane, and let that session start the run.
+- Sessions outside offload can claim rookery tasks. Offload builders cannot: a claim is a write.
 
 Everything else: the [README](https://github.com/borkweb/rookery#readme) and [docs/integrations.md](https://github.com/borkweb/rookery/blob/main/docs/integrations.md).

@@ -78,7 +78,7 @@ Runs mirror into [rookery](https://github.com/borkweb/rookery), a separate tool,
 | leaving `blocked` for `running` or `needs-me` (`set`, `ask`, `tell`, `reopen`, `resume`) | `<run id>:run` closed |
 | `set` that signals `done` / `failed` | `<run id>:run` written as `done` (proof: `notes.md`, else `run.json`) or `failed`; each question card still open is closed |
 
-The mirror is one-way and best effort: with no rookery it does nothing; if rookery fails or takes over 3 s, `runs.mjs` prints one `rookery bridge:` line on stderr and keeps its own output, exit code and run record. `ROOKERY_BRIDGE=0` or `ROOKERY_READONLY` turns it off.
+The mirror is one-way and best effort: with no rookery it does nothing; if rookery fails, or one command's rookery calls take over 3 s in all, `runs.mjs` stops them and prints one `rookery bridge:` line on stderr and keeps its own output, exit code and run record. `ROOKERY_BRIDGE=0` or `ROOKERY_READONLY` turns it off.
 
 ## Board (optional, Claude only)
 

@@ -9,9 +9,11 @@
 // ROOKERY_READONLY set (any value but empty or 0) also skips the mirror silently: that process only reads.
 // Before the first call, `rookery version --json` must report integration major 1, else one stderr line and no call.
 //
-// Every call: spawnSync with no shell, cwd = the run dir, a 3 s timeout (SIGKILL), `--name general --json`, and an env
+// Every call: spawnSync with no shell, cwd = the run dir, `--name general --json`, and an env
 // of PATH, HOME, TMPDIR, LANG, LC_ALL and ROOKERY_HOME only (never ROOKERY_PROFILE, ROOKERY_READONLY, ROOKERY_BOARD or an
 // agent marker). The writer is source:bork-desk. The first failure stops the command's remaining calls.
+// One 3 s limit covers every call of one command, the version check included: each spawn gets the time left (SIGKILL
+// when it runs out), and a command whose time runs out between calls stops with one line.
 //
 // Mapping (channel runs/<run slug>; asked = the run goal; Q = a question's ref <run id>:Q<n>; R = the run's ref <run id>:run):
 //   ask Q<n>                     card Q --status needs-decision --did "Asked Q<n>" --question --options --recommendation [--repo]
@@ -115,14 +117,24 @@ export function plan(cmd, info) {
 
 const childEnv = (env) => Object.fromEntries(ENV_KEYS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
 
-function spawnRookery(bin, args, { env, cwd }) {
-  return spawnSync(bin, args, { cwd, env: childEnv(env), encoding: 'utf8', timeout: TIMEOUT_MS, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+const OUT_OF_TIME = (verb) => ({ reason: 'timeout', text: `rookery ${verb} timed out: the bridge's ${TIMEOUT_MS / 1000} s limit ran out` });
+const START_ERRORS = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOEXEC']);
+
+// Null when the command's time has run out before this call.
+function spawnRookery(bin, args, { env, cwd, deadline }) {
+  const left = deadline - Date.now();
+  if (left <= 0) return null;
+  return spawnSync(bin, args, { cwd, env: childEnv(env), encoding: 'utf8', timeout: left, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 // The reason and message of a failed call, from rookery's --json stderr line when it gave one.
 function failure(r, verb) {
-  if (r.error?.code === 'ETIMEDOUT' || (r.signal && r.status === null)) return { reason: 'timeout', text: `rookery ${verb} timed out after ${TIMEOUT_MS / 1000} s` };
-  if (r.error) return { reason: 'spawn', text: `rookery ${verb} could not start: ${r.error.code ?? r.error.message}` };
+  if (r === null || r.error?.code === 'ETIMEDOUT') return OUT_OF_TIME(verb);
+  if (r.error) {
+    const code = r.error.code ?? r.error.message;
+    return START_ERRORS.has(r.error.code) ? { reason: 'spawn', text: `rookery ${verb} could not start: ${code}` } : { reason: 'spawn', text: `rookery ${verb} failed: ${code}` };
+  }
+  if (r.signal && r.status === null) return { reason: 'signal', text: `rookery ${verb} was killed by ${r.signal}` };
   const last = String(r.stderr ?? '').trim().split('\n').at(-1) ?? '';
   try {
     const j = JSON.parse(last);
@@ -136,6 +148,8 @@ let checked;
 function checkVersion(bin, opts) {
   if (checked !== undefined) return checked;
   const r = spawnRookery(bin, ['version', '--json'], opts);
+  // Out of time is this command's problem, not rookery's: the next command checks again.
+  if (r === null || r.error?.code === 'ETIMEDOUT') return failure(r, 'version').text;
   if (r.error || r.status !== 0) checked = failure(r, 'version').text;
   else {
     let v = null;
@@ -152,12 +166,12 @@ export function mirror(cmd, info, env = process.env) {
   if (!calls.length) return;
   const bin = findRookery(env);
   if (!bin) return;
-  const opts = { env, cwd: info.dir };
+  const opts = { env, cwd: info.dir, deadline: Date.now() + TIMEOUT_MS };
   const bad = checkVersion(bin, opts);
   if (bad) throw new Error(bad);
   for (const { args, ignore } of calls) {
     const r = spawnRookery(bin, [...args, '--name', 'general', '--json'], opts);
-    if (!r.error && r.status === 0) continue;
+    if (r && !r.error && r.status === 0) continue;
     const f = failure(r, args[1] === 'close' ? 'card close' : 'card');
     if (ignore.includes(f.reason)) continue;
     throw new Error(f.text);
