@@ -38,7 +38,7 @@ that reads its own keychain or config file (`gh`, cloud CLIs) still works.
 
 **Exit 3 (`missing-config`) means the config doesn't exist yet.** Prompt the
 user (AskUserQuestion): primary harness and optional fallback order, from
-codex / claude / opencode / pi / grok (a custom harness needs a raw `command`
+codex / claude / opencode / pi / grok / agy (a custom harness needs a raw `command`
 template, with `__PROMPT_FILE__` as the prompt-file placeholder, added to the
 config's profile by hand; offer to write it). Then persist the answer:
 `node "<…>/harness.mjs" init --use <primary,fallback,...>` and re-run `select`.

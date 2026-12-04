@@ -2,7 +2,7 @@
 name: offload
 description: >
   Make this session the ARCHITECT and hand implementation to a builder harness
-  you can watch (codex, claude, opencode, pi, grok or a custom command), judged
+  you can watch (codex, claude, opencode, pi, grok, agy or a custom command), judged
   slice by slice on frozen gates and an independent review. Use when the user
   says "offload", "hand this to codex", "hand this to a builder", "architect
   mode", "have codex build this", or invokes /offload.
@@ -288,10 +288,10 @@ Either way, run the printed `NEXT` line again.
 
 **Leaving, or needing an MCP tool.** The `NEXT` bridge is a background task of this session and dies with it. Read [launch-options.md](launch-options.md) for either case: it holds the detached wake chain (`unattended.sh`, `--unattended`) and `OFFLOAD_BUILDER_MCP`.
 
-**Safety:** dispatch launches the builder with its permission gates relaxed:
-codex `--dangerously-bypass-approvals-and-sandbox` (sandbox fully off, full local
-access), opencode all-permissions config, grok `--always-approve`, claude
-`--permission-mode auto` interactive (full `--dangerously-skip-permissions` when
-headless). It is merely launched from the repo dir, not confined to it. Say so
-plainly, naming the flag for the harness actually chosen, when you offer to
-launch; if the user declines, stop at the paste-ready block.
+**Safety:** dispatch relaxes the builder's permission gates: codex
+`--dangerously-bypass-approvals-and-sandbox` (sandbox off, full local access),
+opencode all-permissions config, grok `--always-approve`, agy
+`--dangerously-skip-permissions`, claude `--permission-mode auto` interactive
+(`--dangerously-skip-permissions` headless). It runs from the repo dir but is
+not confined to it. When you offer to launch, name the chosen harness's flag
+plainly; if the user declines, stop at the paste-ready block.

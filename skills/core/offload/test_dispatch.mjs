@@ -254,6 +254,32 @@ test('model and effort flow into the codex command', () => {
   assert.match(script, /codex -m gpt-5\.5 --config model_reasoning_effort=high/);
 });
 
+test('agy launches interactive with gates off, model, effort and a trusted repo', () => {
+  stub('agy');
+  try {
+    writeConfig([{ harness: 'agy', model: 'gemini-4-neon-high', effort: 'high' }]);
+    const { log } = run({ TMUX: '/tmp/tmux-1,1,0' });
+    const script = launchScriptOf(log);
+    assert.match(script, /agy --dangerously-skip-permissions --settings \S+ --model gemini-4-neon-high --effort high -i "\$\(cat \S+block\.md\)"/);
+    assert.ok(script.includes('trustedWorkspaces'), 'repo not trusted for the session');
+  } finally {
+    rmSync(join(BIN, 'agy'), { force: true });
+  }
+});
+
+test('an agy profile permissionMode becomes --mode instead of skipping permissions', () => {
+  stub('agy');
+  try {
+    writeConfig([{ harness: 'agy', permissionMode: 'auto' }]);
+    const { log } = run({ TMUX: '/tmp/tmux-1,1,0' });
+    const script = launchScriptOf(log);
+    assert.match(script, /agy --mode auto --settings /);
+    assert.doesNotMatch(script, /dangerously-skip-permissions/);
+  } finally {
+    rmSync(join(BIN, 'agy'), { force: true });
+  }
+});
+
 // --- deterministic turn-end wiring ---
 test('codex launch installs the turn-end notify hook chained to the user notify', () => {
   const { log } = run({ TMUX: '/tmp/tmux-1,1,0' });
@@ -462,6 +488,18 @@ test('headless path skips interactive-only harnesses for the next candidate', ()
   const { log } = run({ TMUX: '' });
   assert.doesNotMatch(log, /^grok/m);
   assert.match(log, /^codex exec/m);
+});
+
+test('headless agy runs in print mode with gates off and the block as its prompt', () => {
+  unameReports('Linux');
+  stub('agy');
+  try {
+    writeConfig([{ harness: 'agy', model: 'gemini-4-neon-low' }]);
+    const { log } = run({ TMUX: '' });
+    assert.match(log, /^agy -p --dangerously-skip-permissions --settings \{"trustedWorkspaces":\[[^\n]*\]\} --output-format text --model gemini-4-neon-low BUILDER BLOCK CONTENTS/m);
+  } finally {
+    rmSync(join(BIN, 'agy'), { force: true });
+  }
 });
 
 // --- duplicate-builder guard (one handoff owns at most one builder) ---

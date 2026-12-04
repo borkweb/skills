@@ -158,8 +158,9 @@ fi
 # noticing. Codex: its `notify` hook fires on agent-turn-complete; we install a
 # wrapper that touches "$HANDOFF.turn-ended" (watched by wait-for-ready.sh) and
 # chains to whatever notify the user already configured. Claude: Stop and
-# Notification hooks via --settings do the same. Other harnesses fall back to
-# the bridge's idle/timeout backstops.
+# Notification hooks via --settings do the same. Other harnesses (agy included: it reads hooks only
+# from ~/.gemini/config/hooks.json or the workspace's .agents/hooks.json) fall back to the bridge's
+# idle/timeout backstops.
 
 # The user's own codex notify argv (config.toml `notify = [...]`), one element
 # per line, so installing our hook chains rather than replaces it.
@@ -294,6 +295,14 @@ write_pane_sidecar() {
   printf 'frontend=%s\npane=%s\ntab=%s\nharness=%s\n' "$1" "$2" "$3" "$4" > "$HANDOFF.pane"
 }
 
+# Session-only agy settings (--settings is never saved): trust the builder's repo, so a fresh
+# worktree does not stop the builder at agy's trust-this-folder prompt. Built by node so a path
+# with a quote stays valid JSON.
+agy_settings() {
+  node -e 'process.stdout.write(JSON.stringify({trustedWorkspaces: [...new Set(process.argv.slice(1))]}))' \
+    "$RESOLVED_REPO" "$REPO"
+}
+
 # claude defaults to --permission-mode auto: routine work auto-approves, genuinely
 # risky commands still gate, and the builder tab is watchable so a rare prompt is
 # answerable (the wait bridge's timeout is the backstop). permissionMode in the
@@ -328,6 +337,14 @@ interactive_cmd() {
     grok)
       printf 'grok --always-approve %s"$(cat %s)"' \
         "${m:+--model $(printf %q "$m") }" "$(printf %q "$BLOCK")" ;;
+    agy)
+      # -i starts the session with the prompt and keeps it open, so the tab stays answerable.
+      # A profile permissionMode maps to agy's --mode; with none, permission gates are off.
+      if [ "$pmode" != "-" ]; then pm="--mode $(printf %q "$pmode")"; else pm="--dangerously-skip-permissions"; fi
+      printf 'agy %s --settings %s %s%s-i "$(cat %s)"' \
+        "$pm" "$(printf %q "$(agy_settings)")" \
+        "${m:+--model $(printf %q "$m") }" "${e:+--effort $(printf %q "$e") }" \
+        "$(printf %q "$BLOCK")" ;;
     *) return 1 ;;
   esac
 }
@@ -391,6 +408,10 @@ run_headless() {
     opencode)
       ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" ROOKERY_READONLY=1 \
           opencode run ${m:+--model "$m"} "$(cat "$BLOCK")" > "$out" ) ;;
+    agy)
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" ROOKERY_READONLY=1 \
+          agy -p --dangerously-skip-permissions --settings "$(agy_settings)" --output-format text \
+            ${m:+--model "$m"} ${e:+--effort "$e"} "$(cat "$BLOCK")" > "$out" ) ;;
     *)
       [ "$custom" = "-" ] && return 1
       ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" ROOKERY_READONLY=1 \

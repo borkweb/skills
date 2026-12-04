@@ -159,6 +159,16 @@ test('init writes a default rule and preserves other top-level keys', () => {
   assert.match(cfg.dispatch.rules[0].when, /builder dispatch/);
 });
 
+test('init accepts agy with a model', () => {
+  writeFileSync(CONFIG, JSON.stringify({}));
+  run(['init', '--use', 'agy:gemini-4-neon-high,claude']);
+  const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
+  assert.deepEqual(cfg.dispatch.rules[0].use, [
+    { harness: 'agy', model: 'gemini-4-neon-high' },
+    { harness: 'claude' },
+  ]);
+});
+
 test('init creates the config directory when absent', () => {
   const fresh = join(BOX, 'deep', 'nested', 'config.json');
   run(['init', '--use', 'codex'], { env: { BORKWEB_SKILLS_CONFIG: fresh } });

@@ -117,7 +117,7 @@ if len(set(names)) != len(names):
 # over budget only while it never grows. Once it is within budget its entry must go; when it shrinks, lower it.
 SIZE_BUDGET = 20_000
 SIZE_ALLOWLIST = {
-    'skills/core/offload/SKILL.md': 21_960,
+    'skills/core/offload/SKILL.md': 21_938,
     'skills/core/pr-review/SKILL.md': 23_954,
 }
 skill_files = [rel_of(ROOT / path / 'SKILL.md') for path in paths]

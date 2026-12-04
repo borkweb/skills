@@ -43,7 +43,7 @@ export const QUOTA_ENV_PASS = Object.freeze([
 const quotaEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) =>
   QUOTA_ENV_PASS.some((n) => (n.endsWith('*') ? k.startsWith(n.slice(0, -1)) : k === n))));
 
-const KNOWN = ['codex', 'claude', 'opencode', 'pi', 'grok'];
+const KNOWN = ['codex', 'claude', 'opencode', 'pi', 'grok', 'agy'];
 // General (non-model) quota windows per provider, as quota-axi reports them.
 const GENERAL_WINDOWS = { claude: ['five_hour', 'seven_day'], codex: ['five_hour', 'weekly'] };
 const EXHAUSTED_BELOW_PCT = 5;
