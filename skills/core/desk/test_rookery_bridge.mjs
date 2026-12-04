@@ -20,9 +20,12 @@ try { m = JSON.parse(fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8')); } ca
 const fail = (reason) => { process.stderr.write(JSON.stringify({ reason, message: 'stub ' + reason, hint: null, next: [] }) + '\\n'); process.exit(1); };
 if (a[0] === 'version') {
   if (m.versionExit) process.exit(m.versionExit);
+  if (m.versionHang) setInterval(() => {}, 1000);
+  else {
   process.stdout.write(JSON.stringify({ cli: '0.1.0', store: 1, contract: '0.1.0', integration: m.integration ?? '1.0.0' }) + '\\n');
   process.exit(0);
-}
+  }
+} else {
 const close = a[0] === 'card' && a[1] === 'close';
 if (m.hang) setInterval(() => {}, 1000);
 else if (m.slowMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, m.slowMs); process.stdout.write('{"message":{"id":"msg_stub"}}\\n'); }
@@ -31,6 +34,7 @@ else if (m.selfKill) process.kill(process.pid, 'SIGTERM');
 else if (close && m.close) fail(m.close);
 else if (!close && m.card) fail(m.card);
 else process.stdout.write('{"message":{"id":"msg_stub"}}\\n');
+}
 `;
 
 // A box with a run (and a repo) plus a stub rookery. `extra` is the env every runs.mjs call gets.
@@ -239,9 +243,25 @@ test('one 3 s limit covers all the calls of one command: slow calls stop with on
   const f = rk(b, ['set', b.id, '--state', 'failed']);
   const took = Date.now() - t0;
   assert.deepEqual([f.code, f.out], [0, `${b.id} failed\n`]);
-  assert.match(f.err, /^rookery bridge: rookery card close timed out: the bridge's 3 s limit ran out\n$/);
+  // Which call runs out of time depends on the machine's load; there is exactly one line either way.
+  assert.match(f.err, /^rookery bridge: rookery card( close)? timed out: the bridge's 3 s limit ran out\n$/);
   assert.ok(took < 5_000, `took ${took} ms; four calls at 2 s each would take 8 s`);
   assert.equal(readRec(b.dir).state, 'failed');
+});
+
+test('the version check counts against the same 3 s limit, and a timed-out check is tried again by the next command', () => {
+  const b = fresh();
+  mode(b, { versionHang: true });
+  const t0 = Date.now();
+  const r = askQ(b);
+  assert.ok(Date.now() - t0 < 6_000, `took ${Date.now() - t0} ms`);
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "rookery bridge: rookery version timed out: the bridge's 3 s limit ran out\n"]);
+  assert.deepEqual(argvs(b), [VERSION], 'no card call after the check ran out of time');
+  mode(b, {});
+  clear(b);
+  ok(askQ(b, 'Again?'));
+  assert.deepEqual(argvs(b)[0], VERSION);
+  assert.equal(argvs(b).length, 2);
 });
 
 test('only a timeout says timed out: output too large and a signal death name their own cause', () => {
