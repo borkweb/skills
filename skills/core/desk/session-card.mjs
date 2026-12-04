@@ -1,39 +1,39 @@
 #!/usr/bin/env node
-// session-card.mjs — keeps one rookery card for each Claude Code or Codex session, so the board shows every session in
+// session-card.mjs — keeps one waystone card for each Claude Code or Codex session, so the board shows every session in
 // motion, its repo and branch, and the model that did the work.
 //
 // Hook: Stop (after each turn) and SessionEnd, for both harnesses. It reads the hook's JSON from stdin, updates a small
-// state file, then hands the write to a detached child and exits 0 at once, so a turn never waits on rookery. It prints
+// state file, then hands the write to a detached child and exits 0 at once, so a turn never waits on waystone. It prints
 // nothing and never blocks, whatever fails.
 //
 // The card: channel sessions/<repo slug> (sessions/other outside a git repo), source bork-session, ref
 // <harness>:<session id>, so each turn updates the same card in place. Status in-progress after each turn, done with the
-// state file as proof at SessionEnd. Labels: session=<harness>:<first 8 of the id> (the same form as rookery's actor),
+// state file as proof at SessionEnd. Labels: session=<harness>:<first 8 of the id> (the same form as waystone's actor),
 // session-id, harness, model (the latest assistant turn's), and run=<run id> when BORK_RUN_DIR names a live run. --repo and --branch come
 // from git in the hook's cwd.
 //
 // State: <AGENT_HANDOFFS_DIR or ~/.agent-handoffs>/sessions/<harness>-<session id>.json:
 //   { harness, session_id, first_at, last_at, ended_at, turns, models, asked, cwd, repo, branch, run, channel }
-// The channel is fixed on the first turn: rookery keeps a source card in the channel it was made in. The run label is
+// The channel is fixed on the first turn: waystone keeps a source card in the channel it was made in. The run label is
 // set only while the run BORK_RUN_DIR names is running, needs-me or blocked. A Stop write that runs after SessionEnd
 // has marked the state ended is skipped, so a late write cannot undo done.
 //
-// Off when BORK_SESSION_CARD=0, when ROOKERY_READONLY is set (an offload builder), when ROOKERY_BRIDGE=0, or when no
-// rookery is found (ROOKERY_BIN, else PATH). BORK_SESSION_CARD_SYNC=1 writes inline instead of detached (tests).
+// Off when BORK_SESSION_CARD=0, when WAYSTONE_READONLY is set (an offload builder), when WAYSTONE_BRIDGE=0, or when no
+// waystone is found (WAYSTONE_BIN, else PATH). BORK_SESSION_CARD_SYNC=1 writes inline instead of detached (tests).
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRookery, readOnly } from './rookery-bridge.mjs';
+import { findWaystone, readOnly } from './waystone-bridge.mjs';
 
 export const SOURCE = 'bork-session';
 const TIMEOUT_MS = 5000;
-const ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'ROOKERY_HOME'];
+const ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'WAYSTONE_HOME'];
 const HEAD_BYTES = 512 * 1024;
 const TAIL_BYTES = 256 * 1024;
 const clip = (s, n) => String(s ?? '').slice(0, n);
-// At most n bytes of UTF-8, cut on a character boundary: rookery limits a label value to 256 bytes.
+// At most n bytes of UTF-8, cut on a character boundary: waystone limits a label value to 256 bytes.
 export function clipBytes(s, n) {
   let out = '';
   for (const ch of String(s ?? '')) {
@@ -132,10 +132,10 @@ function runOf(env) {
   } catch { return null; }
 }
 
-// Updates the state file and returns the rookery argv, or null when the hook does nothing. The argv carries the state
+// Updates the state file and returns the waystone argv, or null when the hook does nothing. The argv carries the state
 // file's path as .stateFile.
 export function prepare(input, env, now = new Date().toISOString()) {
-  if (env.BORK_SESSION_CARD === '0' || env.ROOKERY_BRIDGE === '0' || readOnly(env)) return null;
+  if (env.BORK_SESSION_CARD === '0' || env.WAYSTONE_BRIDGE === '0' || readOnly(env)) return null;
   const sess = sessionOf(input, env);
   if (!sess) return null;
   const ended = input.hook_event_name === 'SessionEnd';
@@ -207,7 +207,7 @@ async function main() {
   let input;
   try { input = JSON.parse(await readStdin()); } catch { return; }
   const env = process.env;
-  const bin = findRookery(env);
+  const bin = findWaystone(env);
   if (!bin) return;
   const args = prepare(input, env);
   if (!args) return;

@@ -1,6 +1,6 @@
 {
   "name": "bork",
-  "version": "3.59.0",
+  "version": "3.60.0",
   "description": "My Original and Collected skills, agents, commands, and hooks. Writing, reviewing, planning, QA, and shipping across the dev cycle.",
   "author": {
     "name": "Matthew Batchelder",
@@ -42,7 +42,7 @@
     "./skills/core/prototype",
     "./skills/core/red-pen",
     "./skills/core/review-security",
-    "./skills/core/rookery",
+    "./skills/core/waystone",
     "./skills/core/session-budget",
     "./skills/core/writing-commits",
     "./skills/core/writing-plans",

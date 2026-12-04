@@ -1,16 +1,16 @@
-// rookery-bridge.mjs — mirrors run events into rookery (https://github.com/borkweb/rookery) through its public CLI.
+// waystone-bridge.mjs — mirrors run events into waystone (https://github.com/borkweb/waystone) through its public CLI.
 //
 // runs.mjs stays the source of truth. It calls mirror() only after its own command succeeded, inside a try/catch, and
-// prints `rookery bridge: <message>` once when this throws. Nothing here writes to stdout, changes the exit code or
-// touches run.json. Node builtins only; no rookery file is imported.
+// prints `waystone bridge: <message>` once when this throws. Nothing here writes to stdout, changes the exit code or
+// touches run.json. Node builtins only; no waystone file is imported.
 //
-// Finding rookery: ROOKERY_BIN (an absolute path to an executable file) when it is set, with no PATH fallback; else the
-// first executable file named `rookery` in an absolute PATH directory. Not found: nothing happens and nothing prints.
-// ROOKERY_READONLY set (any value but empty or 0) also skips the mirror silently: that process only reads.
-// Before the first call, `rookery version --json` must report integration major 1, else one stderr line and no call.
+// Finding waystone: WAYSTONE_BIN (an absolute path to an executable file) when it is set, with no PATH fallback; else the
+// first executable file named `waystone` in an absolute PATH directory. Not found: nothing happens and nothing prints.
+// WAYSTONE_READONLY set (any value but empty or 0) also skips the mirror silently: that process only reads.
+// Before the first call, `waystone version --json` must report integration major 1, else one stderr line and no call.
 //
 // Every call: spawnSync with no shell, cwd = the run dir, `--name general --json`, and an env
-// of PATH, HOME, TMPDIR, LANG, LC_ALL and ROOKERY_HOME only (never ROOKERY_PROFILE, ROOKERY_READONLY, ROOKERY_BOARD or an
+// of PATH, HOME, TMPDIR, LANG, LC_ALL and WAYSTONE_HOME only (never WAYSTONE_PROFILE, WAYSTONE_READONLY, WAYSTONE_BOARD or an
 // agent marker). The writer is source:bork-desk. The first failure stops the command's remaining calls.
 // One 3 s limit covers every call of one command, the version check included: each spawn gets the time left (SIGKILL
 // when it runs out), and a command whose time runs out between calls stops with one line.
@@ -35,7 +35,7 @@
 //   set, tell, reopen            then card R --status in-progress when the state changed to running or needs-me
 //   anything else                no call, no spawn
 // --next is the run's delivery line. A close that finds no card (message_not_found) is fine: the item was written while
-// rookery was absent or the bridge was off. A ref longer than rookery's 128 characters keeps the first part of the id
+// waystone was absent or the bridge was off. A ref longer than waystone's 128 characters keeps the first part of the id
 // and adds a hash of the whole id.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -44,7 +44,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 
 export const SOURCE = 'bork-desk';
 const TIMEOUT_MS = 3000;
-const ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'ROOKERY_HOME'];
+const ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'WAYSTONE_HOME'];
 const MAX_REF = 128;
 const MAX_TEXT = 10_000;
 
@@ -64,18 +64,18 @@ const isExe = (p) => {
   try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; }
 };
 
-// The rookery executable, or null. No spawn.
-export function findRookery(env) {
-  if (env.ROOKERY_BIN !== undefined && env.ROOKERY_BIN !== '') return isAbsolute(env.ROOKERY_BIN) && isExe(env.ROOKERY_BIN) ? env.ROOKERY_BIN : null;
+// The waystone executable, or null. No spawn.
+export function findWaystone(env) {
+  if (env.WAYSTONE_BIN !== undefined && env.WAYSTONE_BIN !== '') return isAbsolute(env.WAYSTONE_BIN) && isExe(env.WAYSTONE_BIN) ? env.WAYSTONE_BIN : null;
   for (const d of String(env.PATH ?? '').split(delimiter)) {
     if (!d || !isAbsolute(d)) continue;
-    const p = join(d, 'rookery');
+    const p = join(d, 'waystone');
     if (isExe(p)) return p;
   }
   return null;
 }
 
-export const readOnly = (env) => env.ROOKERY_READONLY !== undefined && env.ROOKERY_READONLY !== '' && env.ROOKERY_READONLY !== '0';
+export const readOnly = (env) => env.WAYSTONE_READONLY !== undefined && env.WAYSTONE_READONLY !== '' && env.WAYSTONE_READONLY !== '0';
 const clip = (s, n) => String(s ?? '').slice(0, n);
 const asked = (rec) => clip(String(rec.goal ?? '').trim() || `run ${rec.id}`, 2000);
 const LIVE = new Set(['running', 'needs-me']);
@@ -169,44 +169,44 @@ export function plan(cmd, info, env = {}) {
 
 const childEnv = (env) => Object.fromEntries(ENV_KEYS.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]));
 
-const OUT_OF_TIME = (verb) => ({ reason: 'timeout', text: `rookery ${verb} timed out: the bridge's ${TIMEOUT_MS / 1000} s limit ran out` });
+const OUT_OF_TIME = (verb) => ({ reason: 'timeout', text: `waystone ${verb} timed out: the bridge's ${TIMEOUT_MS / 1000} s limit ran out` });
 const START_ERRORS = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOEXEC']);
 
 // Null when the command's time has run out before this call.
-function spawnRookery(bin, args, { env, cwd, deadline }) {
+function spawnWaystone(bin, args, { env, cwd, deadline }) {
   const left = deadline - Date.now();
   if (left <= 0) return null;
   return spawnSync(bin, args, { cwd, env: childEnv(env), encoding: 'utf8', timeout: left, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-// The reason and message of a failed call, from rookery's --json stderr line when it gave one.
+// The reason and message of a failed call, from waystone's --json stderr line when it gave one.
 function failure(r, verb) {
   if (r === null || r.error?.code === 'ETIMEDOUT') return OUT_OF_TIME(verb);
   if (r.error) {
     const code = r.error.code ?? r.error.message;
-    return START_ERRORS.has(r.error.code) ? { reason: 'spawn', text: `rookery ${verb} could not start: ${code}` } : { reason: 'spawn', text: `rookery ${verb} failed: ${code}` };
+    return START_ERRORS.has(r.error.code) ? { reason: 'spawn', text: `waystone ${verb} could not start: ${code}` } : { reason: 'spawn', text: `waystone ${verb} failed: ${code}` };
   }
-  if (r.signal && r.status === null) return { reason: 'signal', text: `rookery ${verb} was killed by ${r.signal}` };
+  if (r.signal && r.status === null) return { reason: 'signal', text: `waystone ${verb} was killed by ${r.signal}` };
   const last = String(r.stderr ?? '').trim().split('\n').at(-1) ?? '';
   try {
     const j = JSON.parse(last);
-    if (j && typeof j.reason === 'string') return { reason: j.reason, text: `rookery ${verb}: ${j.reason}: ${j.message ?? ''}`.trim() };
+    if (j && typeof j.reason === 'string') return { reason: j.reason, text: `waystone ${verb}: ${j.reason}: ${j.message ?? ''}`.trim() };
   } catch { /* not JSON */ }
-  return { reason: 'exit', text: `rookery ${verb} exited ${r.status}${last ? `: ${last}` : ''}` };
+  return { reason: 'exit', text: `waystone ${verb} exited ${r.status}${last ? `: ${last}` : ''}` };
 }
 
-// Once per process: null when rookery is usable, else the reason it is not.
+// Once per process: null when waystone is usable, else the reason it is not.
 let checked;
 function checkVersion(bin, opts) {
   if (checked !== undefined) return checked;
-  const r = spawnRookery(bin, ['version', '--json'], opts);
-  // Out of time is this command's problem, not rookery's: the next command checks again.
+  const r = spawnWaystone(bin, ['version', '--json'], opts);
+  // Out of time is this command's problem, not waystone's: the next command checks again.
   if (r === null || r.error?.code === 'ETIMEDOUT') return failure(r, 'version').text;
   if (r.error || r.status !== 0) checked = failure(r, 'version').text;
   else {
     let v = null;
     try { v = JSON.parse(r.stdout)?.integration ?? null; } catch { /* unparseable */ }
-    checked = typeof v === 'string' && /^1\.\d+\.\d+/.test(v) ? null : `rookery integration ${typeof v === 'string' ? clip(v, 40) : 'unknown'} is not supported; need 1.x`;
+    checked = typeof v === 'string' && /^1\.\d+\.\d+/.test(v) ? null : `waystone integration ${typeof v === 'string' ? clip(v, 40) : 'unknown'} is not supported; need 1.x`;
   }
   return checked;
 }
@@ -216,13 +216,13 @@ export function mirror(cmd, info, env = process.env) {
   if (!info || readOnly(env)) return;
   const calls = plan(cmd, info, env);
   if (!calls.length) return;
-  const bin = findRookery(env);
+  const bin = findWaystone(env);
   if (!bin) return;
   const opts = { env, cwd: info.dir, deadline: Date.now() + TIMEOUT_MS };
   const bad = checkVersion(bin, opts);
   if (bad) throw new Error(bad);
   for (const { args, ignore } of calls) {
-    const r = spawnRookery(bin, [...args, '--name', 'general', '--json'], opts);
+    const r = spawnWaystone(bin, [...args, '--name', 'general', '--json'], opts);
     if (r && !r.error && r.status === 0) continue;
     const f = failure(r, args[1] === 'close' ? 'card close' : 'card');
     if (ignore.includes(f.reason)) continue;

@@ -1,11 +1,11 @@
-// test_rookery_bridge.mjs — the one-way mirror from runs.mjs into rookery through its CLI (rookery-bridge.mjs).
-// A stub `rookery` records each call's argv, env and cwd to a log whose path is written into the stub itself (the
+// test_waystone_bridge.mjs — the one-way mirror from runs.mjs into waystone through its CLI (waystone-bridge.mjs).
+// A stub `waystone` records each call's argv, env and cwd to a log whose path is written into the stub itself (the
 // bridge passes only an allowlisted env), and takes its behavior from mode.json beside it.
 import assert from 'node:assert';
 import test from 'node:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { refOf, runSlug } from './rookery-bridge.mjs';
+import { refOf, runSlug } from './waystone-bridge.mjs';
 import { NODE, QOPTS, mkRepo, mkRun, newBox, readRec, recPath, run, writeRec } from './testkit.mjs';
 
 const GOAL = 'ship the thing';
@@ -37,18 +37,18 @@ else process.stdout.write('{"message":{"id":"msg_stub"}}\\n');
 }
 `;
 
-// A box with a run (and a repo) plus a stub rookery. `extra` is the env every runs.mjs call gets.
+// A box with a run (and a repo) plus a stub waystone. `extra` is the env every runs.mjs call gets.
 function fresh({ repo = true } = {}) {
   const b = newBox();
   const rk = join(b.root, 'rk');
   mkdirSync(rk);
-  b.stub = join(rk, 'rookery');
+  b.stub = join(rk, 'waystone');
   b.calls = join(rk, 'calls.log');
   b.mode = join(rk, 'mode.json');
   writeFileSync(b.stub, STUB(b.calls, b.mode));
   chmodSync(b.stub, 0o755);
   b.repo = repo ? mkRepo(b, 'target') : null;
-  b.extra = { ROOKERY_BIN: b.stub, ROOKERY_HOME: join(b.root, 'rkhome') };
+  b.extra = { WAYSTONE_BIN: b.stub, WAYSTONE_HOME: join(b.root, 'rkhome') };
   const made = mkRun(b, { goal: GOAL, extra: repo ? ['--repo', b.repo] : [] });
   return Object.assign(b, made, { channel: `runs/${runSlug(made.id)}` });
 }
@@ -83,7 +83,7 @@ test('ask, answer and withdraw map to one question card each, with version check
   const got = argvs(b);
   assert.deepEqual(got.filter((a) => a[0] === 'version').length, 4, 'one version call in each of the four processes');
   assert.deepEqual(got.filter((a) => a[1] === 'close'), [close(b, 'Q2', '--note', 'Withdrawn: not needed'), close(b, 'Q3', '--note', 'Withdrawn: withdrew Q3')]);
-  for (const c of logged(b)) assert.equal(c.cwd, b.dir, 'rookery runs in the run dir');
+  for (const c of logged(b)) assert.equal(c.cwd, b.dir, 'waystone runs in the run dir');
 });
 
 test('set blocked opens the run card, leaving blocked closes it, and done carries proof and the delivery line', () => {
@@ -138,10 +138,10 @@ test('set failed writes a failed run card and closes each question still open; a
   ]);
 });
 
-test('rookery gets only PATH, HOME, TMPDIR, LANG, LC_ALL and ROOKERY_HOME, never a profile, board, read-only flag or agent marker', () => {
+test('waystone gets only PATH, HOME, TMPDIR, LANG, LC_ALL and WAYSTONE_HOME, never a profile, board, read-only flag or agent marker', () => {
   const b = fresh();
   const hostile = {
-    ROOKERY_PROFILE: 'someone', ROOKERY_BOARD: 'other', ROOKERY_REPO: 'elsewhere', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'sid', CODEX_SESSION_ID: 'cid',
+    WAYSTONE_PROFILE: 'someone', WAYSTONE_BOARD: 'other', WAYSTONE_REPO: 'elsewhere', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'sid', CODEX_SESSION_ID: 'cid',
     CODEX_HOME: '/x', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', TMPDIR: b.root, BORK_RUN_DIR: b.dir, GITHUB_TOKEN: 'secret',
   };
   ok(askQ(b, 'Which one?', 'A', hostile));
@@ -149,18 +149,18 @@ test('rookery gets only PATH, HOME, TMPDIR, LANG, LC_ALL and ROOKERY_HOME, never
   assert.equal(calls.length, 3);
   for (const c of calls) {
     const keys = Object.keys(c.env).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL', '_'].includes(k)).sort();
-    assert.deepEqual(keys, ['HOME', 'LANG', 'LC_ALL', 'PATH', 'ROOKERY_HOME', 'TMPDIR']);
-    assert.equal(c.env.ROOKERY_HOME, b.extra.ROOKERY_HOME);
+    assert.deepEqual(keys, ['HOME', 'LANG', 'LC_ALL', 'PATH', 'TMPDIR', 'WAYSTONE_HOME']);
+    assert.equal(c.env.WAYSTONE_HOME, b.extra.WAYSTONE_HOME);
     assert.equal(c.env.HOME, b.home);
   }
-  assert.ok(calls[1].argv.includes('general'), 'board general whatever ROOKERY_BOARD says');
+  assert.ok(calls[1].argv.includes('general'), 'board general whatever WAYSTONE_BOARD says');
 });
 
 // Everything that differs between two boxes by construction: times, the run id and the box paths.
 const normal = (b, text) => text.replaceAll(b.root, '<box>').replaceAll(b.id, '<run>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>');
 
 test('every bridged command prints the same stdout, stderr, exit code and run record with the bridge on and off', () => {
-  const sides = [{ ROOKERY_BRIDGE: '0' }, {}].map((x) => Object.assign(fresh(), { side: x }));
+  const sides = [{ WAYSTONE_BRIDGE: '0' }, {}].map((x) => Object.assign(fresh(), { side: x }));
   const steps = (id) => [
     ['ask', id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'],
     ['answer', id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge'],
@@ -180,36 +180,36 @@ test('every bridged command prints the same stdout, stderr, exit code and run re
   assert.deepEqual(results[1], results[0]);
   assert.ok(results[1].every((r) => r.code === 0 && r.err === ''), 'stderr is empty on both sides');
   assert.equal(normal(sides[1], readFileSync(recPath(sides[1].dir), 'utf8')), normal(sides[0], readFileSync(recPath(sides[0].dir), 'utf8')));
-  assert.deepEqual(logged(sides[0]), [], 'ROOKERY_BRIDGE=0 calls nothing');
-  assert.equal(argvs(sides[1]).filter((a) => a[0] !== 'version').length, 18, 'and the bridge on did call rookery');
+  assert.deepEqual(logged(sides[0]), [], 'WAYSTONE_BRIDGE=0 calls nothing');
+  assert.equal(argvs(sides[1]).filter((a) => a[0] !== 'version').length, 18, 'and the bridge on did call waystone');
 });
 
-test('with no rookery anywhere the bridge is silent and spawns nothing; a rookery on PATH is found; ROOKERY_BIN wins over PATH', () => {
+test('with no waystone anywhere the bridge is silent and spawns nothing; a waystone on PATH is found; WAYSTONE_BIN wins over PATH', () => {
   const b = fresh();
-  const bare = { ROOKERY_BIN: undefined, PATH: `${b.bin}:/usr/bin:/bin` };
-  assert.ok(!existsSync('/usr/bin/rookery') && !existsSync('/bin/rookery') && !existsSync(join(b.bin, 'rookery')));
+  const bare = { WAYSTONE_BIN: undefined, PATH: `${b.bin}:/usr/bin:/bin` };
+  assert.ok(!existsSync('/usr/bin/waystone') && !existsSync('/bin/waystone') && !existsSync(join(b.bin, 'waystone')));
   const r = askQ(b, 'q?', 'A', bare);
   assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', '']);
   assert.deepEqual(logged(b), []);
-  // A relative PATH entry never counts, even when it holds a rookery.
+  // A relative PATH entry never counts, even when it holds a waystone.
   const rel = run(b, ['withdraw', b.id, 'Q1'], { ...bare, PATH: `rk:${b.bin}:/usr/bin:/bin` }, { cwd: b.root });
   assert.deepEqual([rel.code, rel.err], [0, '']);
   assert.deepEqual(logged(b), []);
-  const found = askQ(b, 'q2?', 'A', { ROOKERY_BIN: undefined, PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
+  const found = askQ(b, 'q2?', 'A', { WAYSTONE_BIN: undefined, PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
   assert.deepEqual([found.code, found.err], [0, '']);
-  assert.equal(argvs(b).length, 3, 'the rookery on PATH got version, the question card and the run card');
+  assert.equal(argvs(b).length, 3, 'the waystone on PATH got version, the question card and the run card');
   clear(b);
-  const missing = rk(b, ['withdraw', b.id, 'Q2'], { ROOKERY_BIN: join(b.root, 'nowhere'), PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
+  const missing = rk(b, ['withdraw', b.id, 'Q2'], { WAYSTONE_BIN: join(b.root, 'nowhere'), PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
   assert.deepEqual([missing.code, missing.err], [0, '']);
-  assert.deepEqual(logged(b), [], 'a ROOKERY_BIN that is not there means no rookery, with no PATH fallback');
+  assert.deepEqual(logged(b), [], 'a WAYSTONE_BIN that is not there means no waystone, with no PATH fallback');
 });
 
-test('a rookery failure prints one stderr line and keeps stdout, the exit code and the run record; a close with no card is silent', () => {
+test('a waystone failure prints one stderr line and keeps stdout, the exit code and the run record; a close with no card is silent', () => {
   const b = fresh();
   mode(b, { card: 'invalid_card' });
   const r = askQ(b);
   assert.deepEqual([r.code, r.out], [0, 'Q1\n']);
-  assert.equal(r.err, 'rookery bridge: rookery card: invalid_card: stub invalid_card\n');
+  assert.equal(r.err, 'waystone bridge: waystone card: invalid_card: stub invalid_card\n');
   assert.equal(readRec(b.dir).questions[0].status, 'open');
   mode(b, { close: 'message_not_found' });
   const answered = rk(b, ['answer', b.id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge']);
@@ -217,7 +217,7 @@ test('a rookery failure prints one stderr line and keeps stdout, the exit code a
   mode(b, { close: 'store_unwritable' });
   ok(askQ(b));
   const w = rk(b, ['withdraw', b.id, 'Q2']);
-  assert.deepEqual([w.code, w.out, w.err], [0, 'Q2 withdrawn\n', 'rookery bridge: rookery card close: store_unwritable: stub store_unwritable\n']);
+  assert.deepEqual([w.code, w.out, w.err], [0, 'Q2 withdrawn\n', 'waystone bridge: waystone card close: store_unwritable: stub store_unwritable\n']);
   // The first failure stops the rest: set failed with an open question makes one card call, not two.
   mode(b, { card: 'invalid_card' });
   ok(askQ(b));
@@ -227,13 +227,13 @@ test('a rookery failure prints one stderr line and keeps stdout, the exit code a
   assert.deepEqual(argvs(b).map((a) => a[1]), ['--json', b.channel]);
 });
 
-test('a rookery that hangs is killed after the timeout with one stderr line and the same exit code', () => {
+test('a waystone that hangs is killed after the timeout with one stderr line and the same exit code', () => {
   const b = fresh();
   mode(b, { hang: true });
   const t0 = Date.now();
   const r = askQ(b);
   const took = Date.now() - t0;
-  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "rookery bridge: rookery card timed out: the bridge's 3 s limit ran out\n"]);
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "waystone bridge: waystone card timed out: the bridge's 3 s limit ran out\n"]);
   assert.ok(took < 10_000, `took ${took} ms`);
   assert.equal(readRec(b.dir).state, 'needs-me');
 });
@@ -248,7 +248,7 @@ test('one 3 s limit covers all the calls of one command: slow calls stop with on
   const took = Date.now() - t0;
   assert.deepEqual([f.code, f.out], [0, `${b.id} failed\n`]);
   // Which call runs out of time depends on the machine's load; there is exactly one line either way.
-  assert.match(f.err, /^rookery bridge: rookery card( close)? timed out: the bridge's 3 s limit ran out\n$/);
+  assert.match(f.err, /^waystone bridge: waystone card( close)? timed out: the bridge's 3 s limit ran out\n$/);
   assert.ok(took < 5_000, `took ${took} ms; four calls at 2 s each would take 8 s`);
   assert.equal(readRec(b.dir).state, 'failed');
 });
@@ -259,7 +259,7 @@ test('the version check counts against the same 3 s limit, and a timed-out check
   const t0 = Date.now();
   const r = askQ(b);
   assert.ok(Date.now() - t0 < 6_000, `took ${Date.now() - t0} ms`);
-  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "rookery bridge: rookery version timed out: the bridge's 3 s limit ran out\n"]);
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', "waystone bridge: waystone version timed out: the bridge's 3 s limit ran out\n"]);
   assert.deepEqual(argvs(b), [VERSION], 'no card call after the check ran out of time');
   mode(b, {});
   clear(b);
@@ -272,17 +272,17 @@ test('only a timeout says timed out: output too large and a signal death name th
   const b = fresh();
   mode(b, { bigOut: true });
   const big = askQ(b);
-  assert.deepEqual([big.code, big.out, big.err], [0, 'Q1\n', 'rookery bridge: rookery card failed: ENOBUFS\n']);
+  assert.deepEqual([big.code, big.out, big.err], [0, 'Q1\n', 'waystone bridge: waystone card failed: ENOBUFS\n']);
   mode(b, { selfKill: true });
   const killed = askQ(b, 'Again?');
-  assert.deepEqual([killed.code, killed.out, killed.err], [0, 'Q2\n', 'rookery bridge: rookery card was killed by SIGTERM\n']);
+  assert.deepEqual([killed.code, killed.out, killed.err], [0, 'Q2\n', 'waystone bridge: waystone card was killed by SIGTERM\n']);
 });
 
 test('an incompatible or unreadable integration version prints one line once and calls nothing else', () => {
   const b = fresh();
   mode(b, { integration: '2.0.0' });
   const r = askQ(b);
-  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', 'rookery bridge: rookery integration 2.0.0 is not supported; need 1.x\n']);
+  assert.deepEqual([r.code, r.out, r.err], [0, 'Q1\n', 'waystone bridge: waystone integration 2.0.0 is not supported; need 1.x\n']);
   assert.deepEqual(argvs(b), [VERSION]);
   clear(b);
   mode(b, { integration: '0.9.0' });
@@ -290,40 +290,40 @@ test('an incompatible or unreadable integration version prints one line once and
   clear(b);
   mode(b, { versionExit: 3 });
   const v = rk(b, ['set', b.id, '--state', 'failed']);
-  assert.deepEqual([v.code, v.err], [0, 'rookery bridge: rookery version exited 3\n']);
+  assert.deepEqual([v.code, v.err], [0, 'waystone bridge: waystone version exited 3\n']);
   assert.deepEqual(argvs(b), [VERSION]);
 });
 
-test('a failing runs.mjs command never reaches the bridge; ROOKERY_BRIDGE=0 and ROOKERY_READONLY call nothing', () => {
+test('a failing runs.mjs command never reaches the bridge; WAYSTONE_BRIDGE=0 and WAYSTONE_READONLY call nothing', () => {
   const b = fresh();
   const bad = rk(b, ['ask', b.id, '--question', 'q?', '--options', '[]', '--recommendation', 'A']);
   assert.equal(bad.code, 1);
-  assert.ok(!/rookery bridge/.test(bad.err));
+  assert.ok(!/waystone bridge/.test(bad.err));
   const refused = rk(b, ['set', b.id, '--state', 'needs-me']);
   assert.equal(refused.code, 1);
   assert.deepEqual(logged(b), []);
-  for (const extra of [{ ROOKERY_BRIDGE: '0' }, { ROOKERY_READONLY: '1' }]) {
+  for (const extra of [{ WAYSTONE_BRIDGE: '0' }, { WAYSTONE_READONLY: '1' }]) {
     const r = askQ(b, 'q?', 'A', extra);
     assert.deepEqual([r.code, r.err], [0, '']);
   }
   assert.deepEqual(logged(b), []);
-  ok(askQ(b, 'q?', 'A', { ROOKERY_READONLY: '0' }));
-  assert.equal(logged(b).length, 3, 'ROOKERY_READONLY=0 is not read-only');
+  ok(askQ(b, 'q?', 'A', { WAYSTONE_READONLY: '0' }));
+  assert.equal(logged(b).length, 3, 'WAYSTONE_READONLY=0 is not read-only');
 });
 
-test('start exports ROOKERY_HOME, ROOKERY_BRIDGE and ROOKERY_BIN into launch.sh only when they are set', () => {
+test('start exports WAYSTONE_HOME, WAYSTONE_BRIDGE and WAYSTONE_BIN into launch.sh only when they are set', () => {
   const b = fresh();
   const start = (extra) => {
     const r = run(b, ['start', '--repo', b.repo, '--goal', 'g'], extra);
     assert.equal(r.code, 0, r.err);
     return readFileSync(join(b.runs, r.out.split('\n')[0], 'launch.sh'), 'utf8');
   };
-  const set = start({ ROOKERY_HOME: '/rk home', ROOKERY_BRIDGE: '0', ROOKERY_BIN: b.stub, ROOKERY_ROOT: '/old', ROOKERY_PROFILE: 'p' });
-  assert.match(set, /^export ROOKERY_HOME='\/rk home'$/m);
-  assert.match(set, /^export ROOKERY_BRIDGE='0'$/m);
-  assert.match(set, new RegExp(`^export ROOKERY_BIN='${b.stub}'$`, 'm'));
-  assert.doesNotMatch(set, /ROOKERY_(ROOT|PROFILE)/);
-  assert.doesNotMatch(start({ ROOKERY_BIN: undefined }), /ROOKERY_/);
+  const set = start({ WAYSTONE_HOME: '/rk home', WAYSTONE_BRIDGE: '0', WAYSTONE_BIN: b.stub, WAYSTONE_ROOT: '/old', WAYSTONE_PROFILE: 'p' });
+  assert.match(set, /^export WAYSTONE_HOME='\/rk home'$/m);
+  assert.match(set, /^export WAYSTONE_BRIDGE='0'$/m);
+  assert.match(set, new RegExp(`^export WAYSTONE_BIN='${b.stub}'$`, 'm'));
+  assert.doesNotMatch(set, /WAYSTONE_(ROOT|PROFILE)/);
+  assert.doesNotMatch(start({ WAYSTONE_BIN: undefined }), /WAYSTONE_/);
 });
 
 test('tell still exits 3 on a failed delivery with the bridge on, and closes the blocked run card it reopened', () => {
@@ -358,7 +358,7 @@ test('init and resume write the running run card with the holder\'s harness and 
   two.channel = `runs/${runSlug(two.id)}`;
   const bind = ['--label', 'harness=claude', '--label', 'session=claude:eb028893'];
   assert.deepEqual(argvs(b), [VERSION, card(two, 'run', ['--status', 'in-progress', '--did', 'Running'], bind)]);
-  ok(rk(two, ['ask', two.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BRIDGE: '0' }));
+  ok(rk(two, ['ask', two.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { WAYSTONE_BRIDGE: '0' }));
   clear(b);
   const res = rk(two, ['resume', '--goal', GOAL, '--candidate', two.dir], { CODEX_SESSION_ID: 'abcdef1234567' });
   ok(res);
@@ -366,7 +366,7 @@ test('init and resume write the running run card with the holder\'s harness and 
     VERSION,
     card(two, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']),
     card(two, 'run', ['--status', 'in-progress', '--did', 'Waiting on you: Q1'], ['--label', 'harness=codex', '--label', 'session=codex:abcdef12']),
-  ], 'a question asked with the bridge off reaches rookery on the next resume');
+  ], 'a question asked with the bridge off reaches waystone on the next resume');
   clear(b);
   ok(rk(two, ['answer', two.id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge'], sid));
   assert.ok(!argvs(b).flat().some((a) => /^(session|harness)=/.test(a)), 'only init and resume say who holds the run');
@@ -374,7 +374,7 @@ test('init and resume write the running run card with the holder\'s harness and 
 
 test('mirror writes each run as it is now, a second pass writes the same calls, and --dry-run spawns nothing', () => {
   const b = fresh();
-  ok(rk(b, ['ask', b.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BRIDGE: '0' }));
+  ok(rk(b, ['ask', b.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { WAYSTONE_BRIDGE: '0' }));
   const dry = rk(b, ['mirror', b.id, '--dry-run']);
   ok(dry);
   assert.deepEqual(logged(b), []);
@@ -389,16 +389,16 @@ test('mirror writes each run as it is now, a second pass writes the same calls, 
   ]);
   clear(b);
   ok(rk(b, ['mirror', '--all']));
-  assert.deepEqual(argvs(b), once, 'the same source refs, so rookery updates the cards in place');
-  for (const extra of [{ ROOKERY_BRIDGE: '0' }, { ROOKERY_READONLY: '1' }, { ROOKERY_BIN: join(b.root, 'nowhere') }]) {
+  assert.deepEqual(argvs(b), once, 'the same source refs, so waystone updates the cards in place');
+  for (const extra of [{ WAYSTONE_BRIDGE: '0' }, { WAYSTONE_READONLY: '1' }, { WAYSTONE_BIN: join(b.root, 'nowhere') }]) {
     const r = rk(b, ['mirror', b.id], extra);
     assert.equal(r.code, 1, JSON.stringify(extra));
-    assert.match(r.err, /^runs: mirror (refused|needs rookery)/);
+    assert.match(r.err, /^runs: mirror (refused|needs waystone)/);
   }
   mode(b, { card: 'invalid_card' });
   const bad = rk(b, ['mirror', b.id]);
   assert.equal(bad.code, 1);
-  assert.match(bad.out, /failed: rookery card: invalid_card/);
+  assert.match(bad.out, /failed: waystone card: invalid_card/);
 });
 
 test('mirror closes the cards of a failed run\'s open questions instead of putting them back in the inbox', () => {

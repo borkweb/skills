@@ -86,7 +86,7 @@ class SentinelGuard(unittest.TestCase):
         self.assertTripped(self.guard(code), "/runs-home/new-file.txt")
 
     def test_a_new_file_in_each_other_pointer_tree_is_caught(self):
-        for var, tree in (("AGENT_HANDOFFS_DIR", "agent-handoffs"), ("ORCHESTRATOR_HOME", "orchestrator"), ("BORK_REPO_RULES_DIR", "repo-rules"), ("ROOKERY_HOME", "rookery")):
+        for var, tree in (("AGENT_HANDOFFS_DIR", "agent-handoffs"), ("ORCHESTRATOR_HOME", "orchestrator"), ("BORK_REPO_RULES_DIR", "repo-rules"), ("WAYSTONE_HOME", "waystone")):
             code = "import os\nopen(os.path.join(os.environ[%r], 'stray.txt'), 'w').write('x')\n" % var
             self.assertTripped(self.guard(code), "/%s/stray.txt" % tree)
 

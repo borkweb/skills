@@ -63,7 +63,7 @@ startup instructions already in the conversation.
 | **prototype** | Scaffolds a frontend prototype or a backend prototype with a disposable state machine to test an idea. |
 | **red-pen** | Strict editorial reviewer applying Orwell's rules and Practical Typography. Catches passive voice, dead metaphors, straight quotes, wrong dashes, and other prose drift. |
 | **review-security** | Deep security review grounded in 20 CVE-based pattern libraries (Heartbleed, Log4Shell, Next.js bypass, runc escape, xz backdoor, etc.). Callable standalone, as a reference from `review`, or as one of `full-review`'s three passes. |
-| **rookery** | A thin skill for [rookery](https://github.com/borkweb/rookery), a separate local handoff ledger (cards with proof, an inbox of what waits on the user, claimable tasks). It says how to check and install rookery and which commands agents use; its MCP tools come from the rookery plugin. desk's `runs.mjs` mirrors run questions and blocked, done and failed runs into it as `bork-desk` source cards through its CLI, and offload builders get `ROOKERY_READONLY=1`. |
+| **waystone** | A thin skill for [waystone](https://github.com/borkweb/waystone), a separate local handoff ledger (cards with proof, an inbox of what waits on the user, claimable tasks). It says how to check and install waystone and which commands agents use; its MCP tools come from the waystone plugin. desk's `runs.mjs` mirrors run questions and blocked, done and failed runs into it as `bork-desk` source cards through its CLI, and offload builders get `WAYSTONE_READONLY=1`. |
 | **session-budget** | X-rays context composition (stale vs. load-bearing), gives a compact/clear/leave-it verdict, and — only when a handoff would carry state not recoverable from disk/git — writes a reinit-ready handoff to a consume-once `~/.agent-handoffs/` mailbox. |
 | **writing-commits** | Analyzes staged changes and generates conventional commit messages matching repository style. |
 | **writing-plan-documents** (`skills/core/writing-plans/`) | Writes plan documents and product specs in ASD-STE100 Simplified Technical English — strips filler, bans inflated adjectives, requires structured decisions. Its `ste100.md` rules also govern `review` reports and PR bodies and comments. |
@@ -115,7 +115,7 @@ Skills get an auto-generated invocation from the host agent — these commands a
 
 ## Hooks
 
-The plugin wires five events in [`hooks/hooks.json`](hooks/hooks.json): `SessionStart` (session-budget and offload reinit notices, and a dream-pass reminder), `Stop` (offload refuses to stop while a judgment is owed, and each session's rookery card is updated), `SessionEnd` (that card is marked done), `PreToolUse` (a local skill-usage log) and `UserPromptSubmit` (throttled session-budget nudges and the same usage log).
+The plugin wires five events in [`hooks/hooks.json`](hooks/hooks.json): `SessionStart` (session-budget and offload reinit notices, and a dream-pass reminder), `Stop` (offload refuses to stop while a judgment is owed, and each session's waystone card is updated), `SessionEnd` (that card is marked done), `PreToolUse` (a local skill-usage log) and `UserPromptSubmit` (throttled session-budget nudges and the same usage log).
 
 ## Credits
 

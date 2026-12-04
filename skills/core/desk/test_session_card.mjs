@@ -1,5 +1,5 @@
-// test_session_card.mjs — the Stop/SessionEnd hook that keeps one rookery card per agent session (session-card.mjs).
-// A stub `rookery` appends each call's argv to a log; BORK_SESSION_CARD_SYNC=1 makes the hook write inline.
+// test_session_card.mjs — the Stop/SessionEnd hook that keeps one waystone card per agent session (session-card.mjs).
+// A stub `waystone` appends each call's argv to a log; BORK_SESSION_CARD_SYNC=1 makes the hook write inline.
 import assert from 'node:assert';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ const SID = '0f1e2d3c-aaaa-bbbb-cccc-1234567890ab';
 function box() {
   const root = mkdtempSync(join(tmpdir(), 'session-card-'));
   const log = join(root, 'calls.log');
-  const stub = join(root, 'rookery');
+  const stub = join(root, 'waystone');
   writeFileSync(stub, `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
   chmodSync(stub, 0o755);
   const repo = join(root, 'my-repo');
@@ -27,7 +27,7 @@ function box() {
     { type: 'assistant', message: { model: 'claude-opus-5-5', content: [] } },
     { type: 'assistant', message: { model: '<synthetic>', content: [] } },
   ].map((o) => JSON.stringify(o)).join('\n'));
-  const env = { PATH: process.env.PATH, HOME: root, ROOKERY_BIN: stub, AGENT_HANDOFFS_DIR: join(root, 'h'), BORK_SESSION_CARD_SYNC: '1' };
+  const env = { PATH: process.env.PATH, HOME: root, WAYSTONE_BIN: stub, AGENT_HANDOFFS_DIR: join(root, 'h'), BORK_SESSION_CARD_SYNC: '1' };
   return { root, log, stub, repo, transcript, env };
 }
 
@@ -85,9 +85,9 @@ test('a Codex session takes the model from the hook input and links the live run
   assert.deepEqual(labels(c), { session: 'codex:0f1e2d3c', 'session-id': SID, harness: 'codex', model: 'gpt-6.1-sol', run: '2026-12-04-x-ab12' });
 });
 
-test('off switches, a missing session id, bad input and no rookery write nothing and still exit 0 silently', () => {
+test('off switches, a missing session id, bad input and no waystone write nothing and still exit 0 silently', () => {
   const b = box();
-  for (const extra of [{ BORK_SESSION_CARD: '0' }, { ROOKERY_READONLY: '1' }, { ROOKERY_BRIDGE: '0' }, { ROOKERY_BIN: join(b.root, 'nowhere') }]) {
+  for (const extra of [{ BORK_SESSION_CARD: '0' }, { WAYSTONE_READONLY: '1' }, { WAYSTONE_BRIDGE: '0' }, { WAYSTONE_BIN: join(b.root, 'nowhere') }]) {
     const r = hook(b, stop(b), extra);
     assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], JSON.stringify(extra));
   }
@@ -118,7 +118,7 @@ test('the card keeps its first channel when the cwd moves to another repo or out
   for (const cwd of [b.repo, other, b.root]) assert.equal(hook(b, stop(b, { cwd })).status, 0);
   assert.equal(hook(b, { ...stop(b, { cwd: other }), hook_event_name: 'SessionEnd' }).status, 0);
   const all = calls(b);
-  assert.deepEqual(all.map((c) => c[1]), Array(4).fill('sessions/my-repo'), 'rookery refuses a source card that changes channel');
+  assert.deepEqual(all.map((c) => c[1]), Array(4).fill('sessions/my-repo'), 'waystone refuses a source card that changes channel');
   assert.equal(opt(all.at(-1), '--status'), 'done');
   assert.equal(opt(all[1], '--branch'), 'main', 'repo and branch still follow the cwd');
 });
@@ -142,16 +142,16 @@ test('a BORK_RUN_DIR whose run is done, failed or unreadable adds no run label',
   }
 });
 
-test('git and rookery see only allowlisted variables: a session GIT_DIR does not change the branch, and secrets stay out', () => {
+test('git and waystone see only allowlisted variables: a session GIT_DIR does not change the branch, and secrets stay out', () => {
   const b = box();
   const elsewhere = join(b.root, 'elsewhere');
   spawnSync('git', ['init', '-q', '-b', 'other-branch', elsewhere]);
   writeFileSync(b.stub, `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(b.log)}, JSON.stringify(process.argv.slice(2)) + '\\n');\nrequire('node:fs').writeFileSync(${JSON.stringify(join(b.root, 'env.json'))}, JSON.stringify(Object.keys(process.env)));\n`);
-  const hostile = { GIT_DIR: join(elsewhere, '.git'), GITHUB_TOKEN: 'secret', NODE_OPTIONS: '--no-warnings', ROOKERY_PROFILE: 'p', ROOKERY_BOARD: 'other' };
+  const hostile = { GIT_DIR: join(elsewhere, '.git'), GITHUB_TOKEN: 'secret', NODE_OPTIONS: '--no-warnings', WAYSTONE_PROFILE: 'p', WAYSTONE_BOARD: 'other' };
   assert.equal(hook(b, stop(b), hostile).status, 0);
   assert.equal(opt(calls(b)[0], '--branch'), 'feature/x');
   const keys = JSON.parse(readFileSync(join(b.root, 'env.json'), 'utf8')).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL', '_'].includes(k));
-  assert.deepEqual(keys.filter((k) => !['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'ROOKERY_HOME'].includes(k)), []);
+  assert.deepEqual(keys.filter((k) => !['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'WAYSTONE_HOME'].includes(k)), []);
 });
 
 test('a refused stop that fires Stop again counts one turn, and a late Stop write after SessionEnd is skipped', async () => {

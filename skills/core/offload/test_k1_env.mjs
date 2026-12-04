@@ -41,7 +41,7 @@ const hostile = (runDir) => ({
   GITHUB_TOKEN: 'hostile', AWS_SECRET_ACCESS_KEY: 'hostile', ANTHROPIC_API_KEY: 'hostile',
   CLAUDE_CODE_SESSION_ID: 'hostile-sid', CODEX_SESSION_ID: 'hostile-sid',
   ...(runDir === undefined ? {} : { BORK_RUN_DIR: runDir }), BORK_RUN_ID: 'hostile-run', BORK_RUNS_HOME: SENTINEL,
-  OFFLOAD_HANDOFF: '/hostile/handoff.md', OFFLOAD_SESSION_ID: 'hostile-arch', ROOKERY_READONLY: '0',
+  OFFLOAD_HANDOFF: '/hostile/handoff.md', OFFLOAD_SESSION_ID: 'hostile-arch', WAYSTONE_READONLY: '0',
   OPENAI_API_KEY: AUTH,
 });
 
@@ -138,7 +138,7 @@ function checkHeadlessRow(harness, row) {
   assert.equal(env.has('CODEX_SESSION_ID'), false, `${label}: no Codex session id`);
   assert.equal(env.get('OFFLOAD_SESSION_ID'), SID, label);
   assert.equal(env.get('OFFLOAD_HANDOFF'), handoff, label);
-  assert.equal(env.get('ROOKERY_READONLY'), '1', `${label}: rookery is read-only for a builder, whatever the parent said`);
+  assert.equal(env.get('WAYSTONE_READONLY'), '1', `${label}: waystone is read-only for a builder, whatever the parent said`);
   assert.equal(env.get('OPENAI_API_KEY'), AUTH, `${label}: the builder exception keeps the user's auth`);
   assert.equal(env.get('PATH'), parentPath, `${label}: PATH unchanged`);
 }
@@ -205,7 +205,7 @@ test('C13a/C13c: a live dispatch run pointer reaches the builder in place of the
   assert.equal(env.has('CODEX_SESSION_ID'), false);
   assert.equal(env.get('OFFLOAD_SESSION_ID'), SID);
   assert.equal(env.get('OFFLOAD_HANDOFF'), d.handoff);
-  assert.equal(env.get('ROOKERY_READONLY'), '1', 'the launch script makes rookery read-only over the tab shell’s 0');
+  assert.equal(env.get('WAYSTONE_READONLY'), '1', 'the launch script makes waystone read-only over the tab shell’s 0');
   assert.equal(env.get('OPENAI_API_KEY'), AUTH);
   assert.equal(env.get('PATH'), parentPath);
 });

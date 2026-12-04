@@ -4,9 +4,9 @@
 // builder's own shell carries OFFLOAD_HANDOFF, BORK_RUN_DIR and a live herdr
 // pane, and any of them would change what runs.mjs does. PATH holds only the
 // stub dir, node's dir and /usr/bin:/bin, so the live herdr is unreachable.
-// node's dir can also hold an `npm link`ed rookery, so ROOKERY_BIN names a file
-// that does not exist: the rookery bridge then finds no rookery and stays silent.
-// A test of the bridge sets ROOKERY_BIN to its own stub.
+// node's dir can also hold an `npm link`ed waystone, so WAYSTONE_BIN names a file
+// that does not exist: the waystone bridge then finds no waystone and stays silent.
+// A test of the bridge sets WAYSTONE_BIN to its own stub.
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -126,7 +126,7 @@ export function env(b, extra = {}) {
   const e = {
     PATH: stubPath(b), HOME: b.home, AGENT_HANDOFFS_DIR: b.handoffs, BORK_RUNS_HOME: b.runs,
     ORCHESTRATOR_HOME: b.orch, HERDR_ENV: '1', HERDR_PANE_ID: 'tw:p1', HERDR_WORKSPACE_ID: 'tw',
-    HERDR_STUB_LOG: b.log, STUB_ARGV_LOG: b.argv, ROOKERY_BIN: join(b.root, 'no-rookery'), ...extra,
+    HERDR_STUB_LOG: b.log, STUB_ARGV_LOG: b.argv, WAYSTONE_BIN: join(b.root, 'no-waystone'), ...extra,
   };
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
   return e;
