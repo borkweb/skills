@@ -10,6 +10,8 @@ Durability is the user's choice: keep a backup of the store, or make it a privat
 
 The directory may also hold `risk-paths.txt`, the user's list of paths that set a change's risk tier ([review](../../../gstack/review/SKILL.md), **Risk tier**). It is not a rule file: only `scripts/change-class.py` reads it, a run never writes it, and it is not copied into a frozen `repo-rules-<slice>/`.
 
+The directory may also hold `pre-push-review.sh`, described under [Pre-push review](#pre-push-review). It is not a rule file either.
+
 Only two things are rule sources: the store, and the `AGENTS.md` and `CLAUDE.md` files `review` already reads. A rule a team should share goes into the repo's `AGENTS.md` by a normal PR, not into the store.
 
 Only the user, or an approved row in [dreaming.md](dreaming.md), adds a rule. An approved check row may also set `retire_when` and `enforced_by` on an existing rule, and no other key and not the body. Runs never write rules: not the architect, the builder, the reviewer or the spec reviewer. They read, or copy a matched rule into the run directory.
@@ -66,3 +68,18 @@ Source: <citation, for example repo@session/slice, or a PR or file:line>
 5. A standalone review, which has no frozen path, resolves the key and reads the live store at the start of the review ([review](../../../gstack/review/SKILL.md)). A violation is a finding that quotes the rule and the offending line.
 
 The frozen copy is why a rule edited mid-run cannot change the bar a builder was held to.
+
+## Pre-push review
+
+When a repo's PRs get an automated reviewer that has a local CLI, the user can run the same reviewer before each push, so its findings get fixed before the bot sees them. The store directory holds the command as `pre-push-review.sh`. Only the user writes it, and it lives only in the store, because the reviewer it calls is often private to one company.
+
+**land** step 3 ([pipelines.md](pipelines.md)) runs it before each push:
+
+```sh
+zsh "<store dir>/pre-push-review.sh" <checkout of the new head> <base> <head>
+```
+
+- `<base>` is the commit the remote branch points at. The reviewer then covers exactly what the push sends. For a force push, or a branch that was never pushed, it is the PR's base branch, and the reviewer covers the whole PR.
+- The script prints one finding per line, as `severity<TAB>file:line<TAB>title`. It prints a last line that starts with `pre-push-review:` and gives the outcome. It exits 0 when the review ran, whatever it found, and nonzero when it could not run.
+- A reviewer that samples gives different findings on each run. The script decides how many runs to make and merges their findings.
+- A nonzero exit, or no `pre-push-review:` line, is a missing check. Report it as a gap, and never read it as a clean review.
