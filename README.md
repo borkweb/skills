@@ -21,11 +21,6 @@ Or as a Claude Code [plugin](https://code.claude.com/docs/en/plugins)
 /plugin install bork
 ```
 
-Optional, Claude Code only: `desk-board` adds a live board of `desk` runs (press a run to switch herdr to its tab). It is a separate plugin in the same marketplace.
-```bash
-/plugin install desk-board@skills
-```
-
 Choose one installation route per runtime. Installing the same skills both as a
 plugin and in `.agents/skills` can produce duplicate entries. The Codex marketplace
 is `.agents/plugins/marketplace.json`; this repository does not mirror the plugin
@@ -55,7 +50,7 @@ startup instructions already in the conversation.
 | **caveman** | Ultra-compressed response mode that drops articles, filler, and hedging to cut tokens ~75% while preserving technical accuracy. Intensity levels: lite / full / ultra (and wenyan variants). |
 | **complete** | Drives a goal with two or more slices to **merge-ready** through delegated builders, with frozen gates, an independent review per slice, a persistent ledger and a final integration review. Works from Claude Code (builders through `offload`) or Codex (native subagents). One slice goes to `offload`. Merges only when explicitly authorized. |
 | **council** | Runs structured adversarial assessment of ideas, plans, and proposals through selected lenses, debate rounds, risk mapping, and a verdict. |
-| **desk** | The run desk: a provider-agnostic coordinator for bork `do` runs. `runs.mjs` keeps a durable run record, needs-me questions, a claim/wait/ack run signal and a herdr launcher (`start`), so a Claude session (in a herdr tab or over Remote Control) can do the whole loop: start runs, wait without polling, relay each question to you verbatim and answer it. A Codex session inside its sandbox can `wait`, `show` and `ack`, and can `answer` only where it can write the runs home; it cannot `start` runs, and its `answer` cannot send the architect its pane line, so tell the user to continue in the architect's tab. Codex architects cannot be launched yet. State lives in `~/.agent-handoffs/runs/<run>/run.json`; `matt:orchestrator` keeps the backlog and Crew. An optional `desk-board` Claude Code plugin (`skills/core/desk/board`) shows runs live and takes you to a run's herdr tab. |
+| **desk** | The run desk: a provider-agnostic coordinator for bork `do` runs. `runs.mjs` keeps a durable run record, needs-me questions, a claim/wait/ack run signal and a herdr launcher (`start`), so a Claude session (in a herdr tab or over Remote Control) can do the whole loop: start runs, wait without polling, relay each question to you verbatim and answer it. A Codex session inside its sandbox can `wait`, `show` and `ack`, and can `answer` only where it can write the runs home; it cannot `start` runs, and its `answer` cannot send the architect its pane line, so tell the user to continue in the architect's tab. Codex architects cannot be launched yet. State lives in `~/.agent-handoffs/runs/<run>/run.json`; `matt:orchestrator` keeps the backlog and Crew. |
 | **do** | Runs a coding task through the matching pipeline: land an existing change, ship a new goal, review a batch of PRs, or build a plan through `complete`. Steps run concurrently, handoffs stay lean and design questions go to `council`. |
 | **dream** | Reads past `do`, `complete` and `offload` runs out-of-band and proposes add, merge, split or retire changes to the private review criteria, plus per-repo rules. It also rebuilds the Claude Code memory store of each repo those runs touched in a staged copy. Each pass builds an interactive report page in an ignored `output/dream/` (newest five kept) where you keep, revert or change every row; nothing applies by itself. |
 | **discernment** | Assesses the evidence, uncertainty and failure conditions of a decision or claim. For calibration and high-stakes judgment checks. |
