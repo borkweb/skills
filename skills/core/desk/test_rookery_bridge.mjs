@@ -62,16 +62,19 @@ const askQ = (b, q = 'Which one?', rec = 'A', extra = {}) => rk(b, ['ask', b.id,
 
 const VERSION = ['version', '--json'];
 const TAIL = ['--name', 'general', '--json'];
-const card = (b, ref, flags) => ['card', b.channel, '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, '--asked', GOAL, ...flags, ...(b.repo ? ['--repo', b.repo] : []), ...TAIL];
+const RUNL = (b) => ['--run-id', b.id, '--label', `run=${b.id}`];
+const card = (b, ref, flags, labels = []) => ['card', b.channel, '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, '--asked', GOAL, ...flags, ...(b.repo ? ['--repo', b.repo] : []), ...RUNL(b), ...labels, ...TAIL];
+// The run card while the run runs or waits on the user.
+const live = (b, did = 'Running', flags = []) => card(b, 'run', ['--status', 'in-progress', '--did', did, ...flags]);
 const close = (b, ref, flag, text) => ['card', 'close', '--source', 'bork-desk', '--source-ref', `${b.id}:${ref}`, flag, text, ...TAIL];
 
 test('ask, answer and withdraw map to one question card each, with version checked first in every process', () => {
   const b = fresh();
   ok(askQ(b));
-  assert.deepEqual(argvs(b), [VERSION, card(b, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A'])]);
+  assert.deepEqual(argvs(b), [VERSION, card(b, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']), live(b, 'Waiting on you: Q1')]);
   clear(b);
   ok(rk(b, ['answer', b.id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge']));
-  assert.deepEqual(argvs(b), [VERSION, close(b, 'Q1', '--answer', 'A')]);
+  assert.deepEqual(argvs(b), [VERSION, close(b, 'Q1', '--answer', 'A'), live(b)], 'the last answer puts the run card back to Running');
   clear(b);
   ok(askQ(b, 'Another?', 'B'));
   ok(rk(b, ['withdraw', b.id, 'Q2', '--note', 'not needed']));
@@ -92,7 +95,7 @@ test('set blocked opens the run card, leaving blocked closes it, and done carrie
   ok(rk(b, ['set', b.id, '--state', 'done', '--summary', 'shipped', '--delivery', 'PR 1']));
   assert.deepEqual(argvs(b), [
     VERSION, card(b, 'run', ['--status', 'blocked', '--did', 'waiting on CI', '--question', 'waiting on CI']),
-    VERSION, close(b, 'run', '--note', 'running again'),
+    VERSION, close(b, 'run', '--note', 'running again'), live(b),
     VERSION, card(b, 'run', ['--status', 'done', '--did', 'shipped', '--proof-file', recPath(b.dir), '--next', 'PR 1']),
   ], 'a set that changes no state spawns nothing, not even version');
 });
@@ -105,7 +108,7 @@ test('a blocked card with no summary says so; done uses notes.md when the run di
   ok(rk(b, ['set', b.id, '--state', 'done']));
   assert.deepEqual(argvs(b), [
     VERSION, card(b, 'run', ['--status', 'blocked', '--did', 'run blocked', '--question', `Run ${b.id} is blocked.`]),
-    VERSION, close(b, 'run', '--note', 'running again'),
+    VERSION, close(b, 'run', '--note', 'running again'), live(b),
     // reopen writes its note into the run summary, and the done card reports the summary.
     VERSION, card(b, 'run', ['--status', 'done', '--did', 'reopened', '--proof-file', join(b.dir, 'notes.md')]),
   ]);
@@ -131,6 +134,7 @@ test('set failed writes a failed run card and closes each question still open; a
   assert.deepEqual(argvs(all).slice(1), [
     card(all, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']),
     close(all, 'run', '--note', 'now needs-me'),
+    live(all, 'Waiting on you: Q1'),
   ]);
 });
 
@@ -142,7 +146,7 @@ test('rookery gets only PATH, HOME, TMPDIR, LANG, LC_ALL and ROOKERY_HOME, never
   };
   ok(askQ(b, 'Which one?', 'A', hostile));
   const calls = logged(b);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   for (const c of calls) {
     const keys = Object.keys(c.env).filter((k) => !['__CF_USER_TEXT_ENCODING', 'PWD', 'SHLVL', '_'].includes(k)).sort();
     assert.deepEqual(keys, ['HOME', 'LANG', 'LC_ALL', 'PATH', 'ROOKERY_HOME', 'TMPDIR']);
@@ -177,7 +181,7 @@ test('every bridged command prints the same stdout, stderr, exit code and run re
   assert.ok(results[1].every((r) => r.code === 0 && r.err === ''), 'stderr is empty on both sides');
   assert.equal(normal(sides[1], readFileSync(recPath(sides[1].dir), 'utf8')), normal(sides[0], readFileSync(recPath(sides[0].dir), 'utf8')));
   assert.deepEqual(logged(sides[0]), [], 'ROOKERY_BRIDGE=0 calls nothing');
-  assert.equal(argvs(sides[1]).filter((a) => a[0] !== 'version').length, 11, 'and the bridge on did call rookery');
+  assert.equal(argvs(sides[1]).filter((a) => a[0] !== 'version').length, 18, 'and the bridge on did call rookery');
 });
 
 test('with no rookery anywhere the bridge is silent and spawns nothing; a rookery on PATH is found; ROOKERY_BIN wins over PATH', () => {
@@ -193,7 +197,7 @@ test('with no rookery anywhere the bridge is silent and spawns nothing; a rooker
   assert.deepEqual(logged(b), []);
   const found = askQ(b, 'q2?', 'A', { ROOKERY_BIN: undefined, PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
   assert.deepEqual([found.code, found.err], [0, '']);
-  assert.equal(argvs(b).length, 2, 'the rookery on PATH got version and the card');
+  assert.equal(argvs(b).length, 3, 'the rookery on PATH got version, the question card and the run card');
   clear(b);
   const missing = rk(b, ['withdraw', b.id, 'Q2'], { ROOKERY_BIN: join(b.root, 'nowhere'), PATH: `${join(b.root, 'rk')}:${b.bin}:/usr/bin:/bin` });
   assert.deepEqual([missing.code, missing.err], [0, '']);
@@ -261,7 +265,7 @@ test('the version check counts against the same 3 s limit, and a timed-out check
   clear(b);
   ok(askQ(b, 'Again?'));
   assert.deepEqual(argvs(b)[0], VERSION);
-  assert.equal(argvs(b).length, 2);
+  assert.equal(argvs(b).length, 3);
 });
 
 test('only a timeout says timed out: output too large and a signal death name their own cause', () => {
@@ -304,7 +308,7 @@ test('a failing runs.mjs command never reaches the bridge; ROOKERY_BRIDGE=0 and 
   }
   assert.deepEqual(logged(b), []);
   ok(askQ(b, 'q?', 'A', { ROOKERY_READONLY: '0' }));
-  assert.equal(logged(b).length, 2, 'ROOKERY_READONLY=0 is not read-only');
+  assert.equal(logged(b).length, 3, 'ROOKERY_READONLY=0 is not read-only');
 });
 
 test('start exports ROOKERY_HOME, ROOKERY_BRIDGE and ROOKERY_BIN into launch.sh only when they are set', () => {
@@ -329,7 +333,7 @@ test('tell still exits 3 on a failed delivery with the bridge on, and closes the
   clear(b);
   const r = rk(b, ['tell', b.id, '--message', 'more'], { HERDR_STUB_AGENTS: 'w9:p7', HERDR_STUB_MODE: 'prompt-live-blocked' });
   assert.deepEqual([r.code, r.out, r.err], [3, 'M1 recorded, not delivered (agent_blocked)\n', '']);
-  assert.deepEqual(argvs(b), [VERSION, close(b, 'run', '--note', 'running again')]);
+  assert.deepEqual(argvs(b), [VERSION, close(b, 'run', '--note', 'running again'), live(b)]);
 });
 
 test('a long run id gives a valid channel segment and a source ref within 128 characters that stays unique', () => {
@@ -343,4 +347,65 @@ test('a long run id gives a valid channel segment and a source ref within 128 ch
   for (const part of ['Q1', 'Q12', 'run']) assert.match(refOf(long, part), REF);
   assert.notEqual(refOf(`${long}a`, 'Q1'), refOf(`${long}b`, 'Q1'));
   assert.ok(refOf(long, 'Q1').endsWith(':Q1'));
+});
+
+test('init and resume write the running run card with the holder\'s harness and session; resume self-heals open questions', () => {
+  const b = fresh();
+  const sid = { CLAUDE_CODE_SESSION_ID: 'eb028893-bbfc-4c3c-9668-a08e5ee4b268' };
+  const made = run(b, ['init', '--goal', GOAL, '--slug', 'two', '--repo', b.repo], { ...b.extra, ...sid });
+  ok(made);
+  const two = { ...b, dir: made.out.trim(), id: made.out.trim().split('/').pop() };
+  two.channel = `runs/${runSlug(two.id)}`;
+  const bind = ['--label', 'harness=claude', '--label', 'session=claude:eb028893'];
+  assert.deepEqual(argvs(b), [VERSION, card(two, 'run', ['--status', 'in-progress', '--did', 'Running'], bind)]);
+  ok(rk(two, ['ask', two.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BRIDGE: '0' }));
+  clear(b);
+  const res = rk(two, ['resume', '--goal', GOAL, '--candidate', two.dir], { CODEX_SESSION_ID: 'abcdef1234567' });
+  ok(res);
+  assert.deepEqual(argvs(b), [
+    VERSION,
+    card(two, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']),
+    card(two, 'run', ['--status', 'in-progress', '--did', 'Waiting on you: Q1'], ['--label', 'harness=codex', '--label', 'session=codex:abcdef12']),
+  ], 'a question asked with the bridge off reaches rookery on the next resume');
+  clear(b);
+  ok(rk(two, ['answer', two.id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge'], sid));
+  assert.ok(!argvs(b).flat().some((a) => /^(session|harness)=/.test(a)), 'only init and resume say who holds the run');
+});
+
+test('mirror writes each run as it is now, a second pass writes the same calls, and --dry-run spawns nothing', () => {
+  const b = fresh();
+  ok(rk(b, ['ask', b.id, '--question', 'Which one?', '--options', QOPTS, '--recommendation', 'A'], { ROOKERY_BRIDGE: '0' }));
+  const dry = rk(b, ['mirror', b.id, '--dry-run']);
+  ok(dry);
+  assert.deepEqual(logged(b), []);
+  assert.match(dry.out, new RegExp(`^${b.id}  needs-me  would write 2\n1 run\\(s\\), 2 card\\(s\\) \\(dry run\\)\n$`));
+  const first = rk(b, ['mirror', b.id]);
+  ok(first);
+  const once = argvs(b);
+  assert.deepEqual(once, [
+    VERSION,
+    card(b, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']),
+    live(b, 'Waiting on you: Q1'),
+  ]);
+  clear(b);
+  ok(rk(b, ['mirror', '--all']));
+  assert.deepEqual(argvs(b), once, 'the same source refs, so rookery updates the cards in place');
+  for (const extra of [{ ROOKERY_BRIDGE: '0' }, { ROOKERY_READONLY: '1' }, { ROOKERY_BIN: join(b.root, 'nowhere') }]) {
+    const r = rk(b, ['mirror', b.id], extra);
+    assert.equal(r.code, 1, JSON.stringify(extra));
+    assert.match(r.err, /^runs: mirror (refused|needs rookery)/);
+  }
+  mode(b, { card: 'invalid_card' });
+  const bad = rk(b, ['mirror', b.id]);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /failed: rookery card: invalid_card/);
+});
+
+test('mirror closes the cards of a failed run\'s open questions instead of putting them back in the inbox', () => {
+  const b = fresh();
+  ok(askQ(b));
+  ok(rk(b, ['set', b.id, '--state', 'failed', '--summary', 'gave up']));
+  clear(b);
+  ok(rk(b, ['mirror', b.id]));
+  assert.deepEqual(argvs(b), [VERSION, close(b, 'Q1', '--note', 'Run failed'), card(b, 'run', ['--status', 'failed', '--did', 'gave up'])]);
 });

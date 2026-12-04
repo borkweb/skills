@@ -64,18 +64,25 @@ Report the agent status for runs in progress: `list` shows `[agent working]`, `[
 | `resume --goal <t> [--repo <p>] [--candidate <dir>]... [--continue\|--new] [--json]` | A `do` architect's run dir in one call: `BORK_RUN_DIR`, then each candidate; a failed run is never reused, a done one only with `--continue`; otherwise it creates one. Prints the dir, then `created\|resumed\|reopened <state>`. |
 | `escape <run> --kind revert\|fix-forward\|review-defect\|post-merge-ci --ref <sha\|url> [--note <t> \| --note-file <f>]` | Record that a merged change escaped (a revert, a fix-forward, a review defect or failing CI after merge). Allowed in any state, changes no signal, never fires `wait`; a repeated kind and ref is a no-op. `show` lists the escapes; dreaming reads them. |
 | `set <run> --state blocked\|failed --summary <t>` | Mark a stuck run. Done and blocked runs reopen through `tell` or `reopen`; a failed run is final. |
+| `mirror <run>...` or `mirror --all [--dry-run]` | Write runs into rookery as they are now: the run card and a card for each open question (a done or failed run's open questions are closed instead). The backfill for runs from before the bridge or from a session whose bork had none; a second pass changes nothing. |
 | `clean <run>` or `clean --all [--dry-run] [--json]` | Remove the git worktrees inside a done or failed run dir and keep its text files. `set --state done\|failed` starts it in the background. An untracked `.lavish/` alone counts as scratch. A worktree with changes, with commits no branch or remote holds, or a full clone stays; `cleanup.log` in the run dir records each one. |
 
 A run is a run id or an absolute run dir. The run states are `running`, `needs-me`, `blocked`, `done` and `failed`.
 
 Runs mirror into [rookery](https://github.com/borkweb/rookery), a separate tool, when it is installed (integration 1.x): `ROOKERY_BIN`, else a `rookery` on PATH. After a command succeeds, `runs.mjs` (through `rookery-bridge.mjs`) runs the rookery CLI to write source cards (`source: bork-desk`) to the `general` board in channel `runs/<run>`, so `rookery inbox` shows a run's open question next to every other handoff. Answer it with `runs.mjs answer <run> Q<n> --answer <text> --by user`; `rookery resolve` refuses a source card.
 
+Every card gets `--run-id <run id>` and the label `run=<run id>`. The run card `<run id>:run` always shows the run's state: `in-progress` while it runs (`Running`) or waits on the user (`Waiting on you: Q1, Q2`), else `blocked`, `done` or `failed`. `init` and `resume` also label it `harness` and `session` (`claude:<first 8 of the session id>`), so it joins to the session's own card (below).
+
 | Run event | rookery source card |
 |---|---|
+| `init`, `start`, `resume` | `<run id>:run` for the current state; `resume` also writes each open question's card |
 | `ask` Q\<n\> | `<run id>:Q<n>` written as `needs-decision` with the question, options and recommendation |
 | Q\<n\> answered (`--by` user or orchestrator) or withdrawn | that card closed with the answer, or `Withdrawn: <note>` |
 | `set` that signals `blocked` | `<run id>:run` written as `blocked`; the summary is its question |
-| leaving `blocked` for `running` or `needs-me` (`set`, `ask`, `tell`, `reopen`, `resume`) | `<run id>:run` closed |
+| leaving `blocked` for `running` or `needs-me` (`set`, `ask`, `tell`, `reopen`, `resume`) | `<run id>:run` closed with a note, then written as `in-progress` |
+| `ask`, `answer`, `withdraw`, or any change to `running` or `needs-me` | `<run id>:run` written as `in-progress` |
 | `set` that signals `done` / `failed` | `<run id>:run` written as `done` (proof: `notes.md`, else `run.json`) or `failed`; each question card still open is closed |
 
 The mirror is one-way and best effort: with no rookery it does nothing; if rookery fails, or one command's rookery calls take over 3 s in all, `runs.mjs` stops them and prints one `rookery bridge:` line on stderr and keeps its own output, exit code and run record. `ROOKERY_BRIDGE=0` or `ROOKERY_READONLY` turns it off.
+
+Each Claude Code and Codex session also keeps one card, from the plugin's `Stop` and `SessionEnd` hooks (`session-card.mjs`): channel `sessions/<repo>`, source `bork-session`, ref `<harness>:<session id>`. It says the first prompt, the turn count (a Stop refused and fired again counts once), the first and last active times, the models used and the last reply, with `--repo`, `--branch` and the labels `session`, `session-id`, `harness`, `model` and (when `BORK_RUN_DIR` names a running, needs-me or blocked run) `run`. Its channel is fixed on the first turn. `SessionEnd` marks it `done` with the session's state file as proof. The write runs in a detached child, so a turn never waits on it. `BORK_SESSION_CARD=0`, `ROOKERY_BRIDGE=0` or `ROOKERY_READONLY` turns it off.

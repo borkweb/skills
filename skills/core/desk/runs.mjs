@@ -344,6 +344,7 @@ function cmdInit(o) {
   const slug = o.slug ?? defaultSlug(repo);
   checkId(slug);
   const { dir, rec } = createRun({ goal, repo, slug, runDir: o['run-dir'], herdrSelf: herdrSelf() });
+  bridgeInfo = { dir, rec };
   out(o.json ? JSON.stringify(rec) : dir);
 }
 
@@ -392,6 +393,7 @@ function cmdResume(o) {
 
   function report(dir, action) {
     const rec = readRun(dir);
+    bridgeInfo = { from: bridgeInfo?.from, dir, rec };
     if (o.json) out(JSON.stringify({ run_dir: dir, action, state: rec.state, skipped }));
     else {
       out(dir);
@@ -531,6 +533,40 @@ function cmdClean(o, pos) {
   for (const { id, results } of report) {
     for (const r of results) out(`${id}  ${r.action} ${r.path}${r.branch ? ` (branch ${r.branch})` : ''}${r.reason ? `: ${r.reason}` : ''}`);
   }
+}
+
+// ---- mirror: write runs into rookery as they are now ------------------------------------------------------
+//
+// The backfill for runs from before the bridge, or from a session whose bork had none: the run card for each run's
+// current state and a card for each open question, through the same bridge and source refs, so a second pass
+// changes nothing. --dry-run prints what it would write and spawns nothing.
+
+async function cmdMirror(o, pos) {
+  if (o.all && pos.length) throw usageFail('give runs or --all, not both');
+  if (!o.all && !pos.length) throw usageFail('usage: runs.mjs mirror <run>... | --all [--dry-run]');
+  const bridge = await import('./rookery-bridge.mjs');
+  if (!o['dry-run']) {
+    if (process.env.ROOKERY_BRIDGE === '0') throw new Fail('mirror refused: ROOKERY_BRIDGE=0 turns the rookery bridge off');
+    if (bridge.readOnly(process.env)) throw new Fail('mirror refused: ROOKERY_READONLY is set, so this process only reads rookery');
+    if (!bridge.findRookery(process.env)) throw new Fail('mirror needs rookery: set ROOKERY_BIN or put rookery on PATH');
+  }
+  const targets = o.all ? scanRuns().map(({ dir, rec }) => ({ dir, rec })) : pos.map((a) => { const { dir } = resolveRun(a); return { dir, rec: readRun(dir) }; });
+  let cards = 0;
+  let failed = 0;
+  for (const t of targets) {
+    const n = bridge.plan('sync', t, process.env).length;
+    if (o['dry-run']) { out(`${t.rec.id}  ${t.rec.state}  would write ${n}`); cards += n; continue; }
+    try {
+      bridge.mirror('sync', t, process.env);
+      out(`${t.rec.id}  ${t.rec.state}  wrote ${n}`);
+      cards += n;
+    } catch (e) {
+      failed += 1;
+      out(`${t.rec.id}  ${t.rec.state}  failed: ${firstLine(`${e?.message ?? e}`, 200)}`);
+    }
+  }
+  out(`${targets.length} run(s), ${cards} card(s)${o['dry-run'] ? ' (dry run)' : ''}${failed ? `, ${failed} failed` : ''}`);
+  return failed ? 1 : 0;
 }
 
 // ---- tell and reopen ---------------------------------------------------------------------------------------
@@ -1085,6 +1121,7 @@ function cmdStart(o) {
   call(['pane', 'run', pane, `bash ${shq(join(dir, 'launch.sh'))}`]);
 
   const final = readRun(dir);
+  bridgeInfo = { dir, rec: final };
   if (o.json) out(JSON.stringify(final, null, 2));
   else out(`${final.id}\ntab ${tab} "do: ${slug}" opened in workspace ${ws} (pane ${pane})`);
 }
@@ -1108,6 +1145,7 @@ const SPEC = {
   reopen: { vals: ['note'], pos: 1, run: cmdReopen },
   resume: { vals: ['repo', 'goal', 'goal-file', 'slug', 'note'], multi: ['candidate'], bools: ['continue', 'new', 'json'], pos: 0, run: cmdResume },
   clean: { bools: ['all', 'dry-run', 'json'], pos: (o) => (o.all ? 0 : 1), run: cmdClean },
+  mirror: { bools: ['all', 'dry-run'], pos: (o, n) => (o.all ? 0 : n), run: cmdMirror },
   escape: { vals: ['kind', 'ref', 'note', 'note-file'], pos: 1, run: cmdEscape },
 };
 const WRITERS = new Set(['init', 'set', 'ask', 'answer', 'withdraw', 'ack', 'claim', 'release', 'start', 'tell', 'reopen', 'resume', 'clean', 'escape']);
@@ -1129,7 +1167,7 @@ function parseArgv(spec, argv) {
     if (value === undefined) throw usageFail(`--${name} needs a value`);
     if (multi) (o[name] ??= []).push(value); else o[name] = value;
   }
-  const want = typeof spec.pos === 'function' ? spec.pos(o) : spec.pos;
+  const want = typeof spec.pos === 'function' ? spec.pos(o, pos.length) : spec.pos;
   if (pos.length !== want) throw usageFail(`expected ${want} argument(s), got ${pos.length}\n${USAGE}`);
   return { o, pos };
 }

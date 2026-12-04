@@ -115,7 +115,7 @@ Skills get an auto-generated invocation from the host agent — these commands a
 
 ## Hooks
 
-The plugin wires four events in [`hooks/hooks.json`](hooks/hooks.json): `SessionStart` (session-budget and offload reinit notices, and a dream-pass reminder), `Stop` (offload refuses to stop while a judgment is owed), `PreToolUse` (a local skill-usage log) and `UserPromptSubmit` (throttled session-budget nudges and the same usage log).
+The plugin wires five events in [`hooks/hooks.json`](hooks/hooks.json): `SessionStart` (session-budget and offload reinit notices, and a dream-pass reminder), `Stop` (offload refuses to stop while a judgment is owed, and each session's rookery card is updated), `SessionEnd` (that card is marked done), `PreToolUse` (a local skill-usage log) and `UserPromptSubmit` (throttled session-budget nudges and the same usage log).
 
 ## Credits
 

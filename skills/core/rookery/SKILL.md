@@ -21,7 +21,8 @@ Commands agents use:
 
 How bork uses it:
 
-- desk's `runs.mjs` mirrors run questions and blocked, done and failed runs as source cards (`source: bork-desk`, channel `runs/<run>`). Answer a run's question with `runs.mjs answer <run> Q<n> --answer <t> --by user`, never `rookery resolve`.
+- desk's `runs.mjs` mirrors every run as a source card (`source: bork-desk`, channel `runs/<run>`) that shows its current state, `in-progress` included, plus one card per question. Answer a run's question with `runs.mjs answer <run> Q<n> --answer <t> --by user`, never `rookery resolve`. `runs.mjs mirror --all` backfills older runs.
+- Each Claude Code and Codex session keeps one card (`source: bork-session`, channel `sessions/<repo>`) with its branch, model and turn count, from the plugin's `Stop` and `SessionEnd` hooks. Cards join on the labels `run`, `session`, `harness` and `model`.
 - Offload builders get `ROOKERY_READONLY=1`: they read, never write.
 - A watcher cannot start a desk run directly: `runs.mjs start` needs herdr, and an exec watcher's child gets only `PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL` and the rookery variables. Use a herdr watcher that prompts a coordinating session's pane, and let that session start the run.
 - Sessions outside offload can claim rookery tasks. Offload builders cannot: a claim is a write.

@@ -15,7 +15,14 @@
 // One 3 s limit covers every call of one command, the version check included: each spawn gets the time left (SIGKILL
 // when it runs out), and a command whose time runs out between calls stops with one line.
 //
-// Mapping (channel runs/<run slug>; asked = the run goal; Q = a question's ref <run id>:Q<n>; R = the run's ref <run id>:run):
+// Mapping (channel runs/<run slug>; asked = the run goal; Q = a question's ref <run id>:Q<n>; R = the run's ref <run id>:run).
+// Every card also gets --run-id <run id> and --label run=<run id>, so other tools can join cards to the run.
+// The run card R always shows the run's current state: in-progress while it runs or waits on the user, else blocked,
+// done or failed. init, start and resume write R; init and resume also label it harness=<claude|codex>
+// and session=<harness>:<first 8 of the session id> from the caller's CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID.
+//   init, start, resume          card R for the current state; resume and sync also write a card for each open question
+//   sync (runs.mjs mirror)       card R for the current state, then a card for each open question (a done or failed
+//                                run's open questions are closed instead: they are moot)
 //   ask Q<n>                     card Q --status needs-decision --did "Asked Q<n>" --question --options --recommendation [--repo]
 //   answer Q<n>                  card close Q --answer <answer>
 //   withdraw Q<n>                card close Q --note "Withdrawn: <note | withdrew Q<n>>"
@@ -24,6 +31,8 @@
 //   set that signals done        card R --status done --did <summary | "run done"> --proof-file <run dir>/notes.md, else run.json [--next] [--repo]
 //   set that signals failed      card R --status failed --did <summary | "run failed"> [--next] [--repo]
 //   done or failed, then         card close Q --note "Run <state>" for each question still open
+//   ask, answer, withdraw        then card R --status in-progress while the run runs or waits ("Waiting on you: Q<n>, ...")
+//   set, tell, reopen            then card R --status in-progress when the state changed to running or needs-me
 //   anything else                no call, no spawn
 // --next is the run's delivery line. A close that finds no card (message_not_found) is fine: the item was written while
 // rookery was absent or the bridge was off. A ref longer than rookery's 128 characters keeps the first part of the id
@@ -66,28 +75,78 @@ export function findRookery(env) {
   return null;
 }
 
-const readOnly = (env) => env.ROOKERY_READONLY !== undefined && env.ROOKERY_READONLY !== '' && env.ROOKERY_READONLY !== '0';
+export const readOnly = (env) => env.ROOKERY_READONLY !== undefined && env.ROOKERY_READONLY !== '' && env.ROOKERY_READONLY !== '0';
 const clip = (s, n) => String(s ?? '').slice(0, n);
 const asked = (rec) => clip(String(rec.goal ?? '').trim() || `run ${rec.id}`, 2000);
+const LIVE = new Set(['running', 'needs-me']);
+// Commands that write the run card whatever changed; init and resume also say which session holds the run.
+const FULL = new Set(['init', 'start', 'resume', 'sync']);
+const BINDS = new Set(['init', 'resume']);
+const STALE_MS = 24 * 3600 * 1000;
+
+// The harness and session of the process that holds the run, from its native session variable, or null.
+export function sessionOf(env = {}) {
+  const id = (k) => String(env[k] ?? '').trim().replace(/[^A-Za-z0-9-]/g, '');
+  const claude = id('CLAUDE_CODE_SESSION_ID');
+  if (claude) return { harness: 'claude', session: `claude:${claude.slice(0, 8)}` };
+  const codex = id('CODEX_SESSION_ID');
+  if (codex) return { harness: 'codex', session: `codex:${codex.slice(0, 8)}` };
+  return null;
+}
 
 // The calls one command makes, in order: { args, ignore } where ignore lists the error reasons that are fine.
-export function plan(cmd, info) {
+export function plan(cmd, info, env = {}) {
   const { rec, dir } = info;
   if (!rec?.id) return [];
   const channel = `runs/${runSlug(rec.id)}`;
   const repo = rec.repo ? ['--repo', rec.repo] : [];
-  const card = (ref, flags) => ({ args: ['card', channel, '--source', SOURCE, '--source-ref', ref, '--asked', asked(rec), ...flags, ...repo], ignore: [] });
+  const runLabels = ['--run-id', clip(rec.id, 256), '--label', `run=${clip(rec.id, 252)}`];
+  const card = (ref, flags, labels = []) => ({ args: ['card', channel, '--source', SOURCE, '--source-ref', ref, '--asked', asked(rec), ...flags, ...repo, ...runLabels, ...labels], ignore: [] });
   const close = (ref, flag, text) => ({ args: ['card', 'close', '--source', SOURCE, '--source-ref', ref, flag, clip(text, MAX_TEXT)], ignore: ['message_not_found'] });
   const calls = [];
+  const sess = BINDS.has(cmd) ? sessionOf(env) : null;
+  const bind = sess ? ['--label', `harness=${sess.harness}`, '--label', `session=${sess.session}`] : [];
+  const questionCard = (q) => card(refOf(rec.id, q.id), [
+    '--status', 'needs-decision', '--did', `Asked ${q.id}`, '--question', clip(q.question, MAX_TEXT),
+    '--options', JSON.stringify(q.options ?? []), '--recommendation', q.recommendation,
+  ]);
+  const run = refOf(rec.id, 'run');
+  const summary = String(rec.summary ?? '').trim();
+  const next = rec.delivery ? ['--next', clip(rec.delivery, 2000)] : [];
+  const did = clip(summary || `run ${rec.state}`, 4000);
+  // The run card for the current state.
+  const stateCard = () => {
+    if (LIVE.has(rec.state)) {
+      const open = (rec.questions ?? []).filter((q) => q.status === 'open').map((q) => q.id);
+      const at = Date.parse(rec.updated_at ?? '');
+      const idle = cmd === 'sync' && Number.isFinite(at) && Date.now() - at > STALE_MS ? ` (no activity since ${rec.updated_at})` : '';
+      const text = rec.state === 'needs-me' && open.length ? `Waiting on you: ${open.join(', ')}` : 'Running';
+      return card(run, ['--status', 'in-progress', '--did', `${text}${idle}`, ...next], bind);
+    }
+    if (rec.state === 'blocked') return card(run, ['--status', 'blocked', '--did', did, '--question', clip(summary || `Run ${rec.id} is blocked.`, MAX_TEXT), ...next], bind);
+    if (rec.state === 'done') {
+      const notes = join(dir, 'notes.md');
+      return card(run, ['--status', 'done', '--did', did, '--proof-file', existsSync(notes) ? notes : join(dir, 'run.json'), ...next], bind);
+    }
+    if (rec.state === 'failed') return card(run, ['--status', 'failed', '--did', did, ...next], bind);
+    return null;
+  };
+
+  if (FULL.has(cmd)) {
+    // A done or failed run's open questions are moot: close their cards rather than put them back in the inbox.
+    const final = rec.state === 'done' || rec.state === 'failed';
+    if (cmd === 'resume' || cmd === 'sync') {
+      for (const q of rec.questions ?? []) if (q.status === 'open') calls.push(final ? close(refOf(rec.id, q.id), '--note', `Run ${rec.state}`) : questionCard(q));
+    }
+    if (cmd === 'resume' && info.from === 'blocked' && LIVE.has(rec.state)) calls.push(close(run, '--note', 'running again'));
+    const c = stateCard();
+    if (c) calls.push(c);
+    return calls;
+  }
 
   if (cmd === 'ask') {
     const q = rec.questions?.find((x) => x.id === info.qid);
-    if (q) {
-      calls.push(card(refOf(rec.id, q.id), [
-        '--status', 'needs-decision', '--did', `Asked ${q.id}`, '--question', clip(q.question, MAX_TEXT),
-        '--options', JSON.stringify(q.options ?? []), '--recommendation', q.recommendation,
-      ]));
-    }
+    if (q) calls.push(questionCard(q));
   } else if (cmd === 'answer') {
     const text = String(info.answer ?? '');
     calls.push(text ? close(refOf(rec.id, info.qid), '--answer', text) : close(refOf(rec.id, info.qid), '--note', `Answered by ${info.by ?? 'user'}`));
@@ -95,23 +154,16 @@ export function plan(cmd, info) {
     calls.push(close(refOf(rec.id, info.qid), '--note', `Withdrawn: ${info.note ?? `withdrew ${info.qid}`}`));
   }
 
-  const run = refOf(rec.id, 'run');
-  const summary = String(rec.summary ?? '').trim();
-  const next = rec.delivery ? ['--next', clip(rec.delivery, 2000)] : [];
   if (cmd === 'set' && info.signalled && ['blocked', 'done', 'failed'].includes(rec.state)) {
-    const did = clip(summary || `run ${rec.state}`, 4000);
-    if (rec.state === 'blocked') calls.push(card(run, ['--status', 'blocked', '--did', did, '--question', clip(summary || `Run ${rec.id} is blocked.`, MAX_TEXT), ...next]));
-    if (rec.state === 'done') {
-      const notes = join(dir, 'notes.md');
-      calls.push(card(run, ['--status', 'done', '--did', did, '--proof-file', existsSync(notes) ? notes : join(dir, 'run.json'), ...next]));
-    }
-    if (rec.state === 'failed') calls.push(card(run, ['--status', 'failed', '--did', did, ...next]));
+    calls.push(stateCard());
     if (rec.state !== 'blocked') {
       for (const q of rec.questions ?? []) if (q.status === 'open') calls.push(close(refOf(rec.id, q.id), '--note', `Run ${rec.state}`));
     }
-  } else if (info.from === 'blocked' && ['running', 'needs-me'].includes(rec.state)) {
+  } else if (info.from === 'blocked' && LIVE.has(rec.state)) {
     calls.push(close(run, '--note', rec.state === 'running' ? 'running again' : `now ${rec.state}`));
   }
+  const changed = info.from !== undefined && info.from !== rec.state;
+  if (LIVE.has(rec.state) && (['ask', 'answer', 'withdraw'].includes(cmd) || changed)) calls.push(stateCard());
   return calls;
 }
 
@@ -162,7 +214,7 @@ function checkVersion(bin, opts) {
 // Throws an Error whose message is the one line runs.mjs prints.
 export function mirror(cmd, info, env = process.env) {
   if (!info || readOnly(env)) return;
-  const calls = plan(cmd, info);
+  const calls = plan(cmd, info, env);
   if (!calls.length) return;
   const bin = findRookery(env);
   if (!bin) return;
