@@ -8,7 +8,7 @@
       "name": "bork",
       "source": {
         "source": "local",
-        "path": "./plugins/bork"
+        "path": "./"
       },
       "policy": {
         "installation": "AVAILABLE",

@@ -209,10 +209,6 @@ class ValidateSkillsTests(unittest.TestCase):
         self.assertFails('skills/core/do/memory-store.mjs has no unpinned git spawn; remove its entry')
 
     def test_copy_keeps_tracked_symlinks_as_links(self):
-        for rel, target in (('plugins/bork', '..'),):
-            self.assertEqual(os.readlink(REPO / rel), target)
-            self.assertTrue(os.path.islink(self.root / rel), rel)
-            self.assertEqual(os.readlink(self.root / rel), target)
         # a source tree with a symlink and a hard link to an outside file, and a tracked file deleted but not staged
         work = self.tmp / 'links'
         source, dest, outside = work / 'source', work / 'dest', work / 'outside.txt'

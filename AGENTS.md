@@ -1,6 +1,6 @@
 # Bork skill library
 
-This repository ships skills for Codex and Claude Code. Use `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` for the canonical skill inventory; keep their skill lists and release versions synchronized, and keep `gemini-extension.json` (a real file with no `mcpServers`, not a symlink) matching the Claude manifest in name, version, description and skills. `skills/core/` contains original workflows and `skills/gstack/` contains adapted workflows. Supporting commands, hooks and scripts live in their named root directories.
+This repository ships skills for Codex, Claude Code, Gemini, and Antigravity. Use `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` for the canonical skill inventory; keep their skill lists and release versions synchronized, and keep `gemini-extension.json` (a real file with no `mcpServers`, not a symlink) matching the Claude manifest in name, version, description and skills, and `.antigravity-plugin/plugin.json` synchronized in name, version and description (with `skills.json` pointing to `skills/core` and `skills/gstack`). `skills/core/` contains original workflows and `skills/gstack/` contains adapted workflows. Supporting commands, hooks and scripts live in their named root directories.
 
 Keep skills focused on non-obvious decisions and real workflow invariants. Inherit the user's active model unless an explicit orchestration role configuration applies. Load conditional references only when relevant. Runtime-specific metadata, tools and session IDs are not interchangeable.
 

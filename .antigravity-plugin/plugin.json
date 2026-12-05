@@ -1,0 +1,12 @@
+{
+  "name": "bork",
+  "version": "3.61.0",
+  "description": "My Original and Collected skills, agents, commands, and hooks. Writing, reviewing, planning, QA, and shipping across the dev cycle.",
+  "author": {
+    "name": "Matthew Batchelder",
+    "url": "https://github.com/borkweb"
+  },
+  "homepage": "https://github.com/borkweb/skills",
+  "repository": "https://github.com/borkweb/skills",
+  "license": "MIT"
+}
