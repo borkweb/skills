@@ -39,7 +39,7 @@ const SID = 'sess-Z';
 const hostile = (runDir) => ({
   [CANARY]: randomBytes(4).toString('hex'),
   GITHUB_TOKEN: 'hostile', AWS_SECRET_ACCESS_KEY: 'hostile', ANTHROPIC_API_KEY: 'hostile',
-  CLAUDE_CODE_SESSION_ID: 'hostile-sid', CODEX_SESSION_ID: 'hostile-sid',
+  CLAUDE_CODE_SESSION_ID: 'hostile-sid', CODEX_SESSION_ID: 'hostile-sid', ANTIGRAVITY_CONVERSATION_ID: 'hostile-sid',
   ...(runDir === undefined ? {} : { BORK_RUN_DIR: runDir }), BORK_RUN_ID: 'hostile-run', BORK_RUNS_HOME: SENTINEL,
   OFFLOAD_HANDOFF: '/hostile/handoff.md', OFFLOAD_SESSION_ID: 'hostile-arch', WAYSTONE_READONLY: '0',
   OPENAI_API_KEY: AUTH,
@@ -136,6 +136,7 @@ function checkHeadlessRow(harness, row) {
   }
   assert.equal(env.has('CLAUDE_CODE_SESSION_ID'), false, `${label}: no Claude session id`);
   assert.equal(env.has('CODEX_SESSION_ID'), false, `${label}: no Codex session id`);
+  assert.equal(env.has('ANTIGRAVITY_CONVERSATION_ID'), false, `${label}: no Antigravity session id`);
   assert.equal(env.get('OFFLOAD_SESSION_ID'), SID, label);
   assert.equal(env.get('OFFLOAD_HANDOFF'), handoff, label);
   assert.equal(env.get('WAYSTONE_READONLY'), '1', `${label}: waystone is read-only for a builder, whatever the parent said`);
@@ -203,6 +204,7 @@ test('C13a/C13c: a live dispatch run pointer reaches the builder in place of the
   assert.equal(env.get('BORK_RUN_ID'), 'hostile-run', 'dispatch’s id, not the tab shell’s');
   assert.equal(env.has('CLAUDE_CODE_SESSION_ID'), false);
   assert.equal(env.has('CODEX_SESSION_ID'), false);
+  assert.equal(env.has('ANTIGRAVITY_CONVERSATION_ID'), false);
   assert.equal(env.get('OFFLOAD_SESSION_ID'), SID);
   assert.equal(env.get('OFFLOAD_HANDOFF'), d.handoff);
   assert.equal(env.get('WAYSTONE_READONLY'), '1', 'the launch script makes waystone read-only over the tab shell’s 0');
@@ -338,7 +340,7 @@ test('C15c: the quota-axi child holds only QUOTA_ENV_PASS names (plus what bash 
 test('C15d: no secret, run pointer or session id reaches quota-axi, by name', () => {
   const { child } = quotaRun();
   for (const name of [CANARY, 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'BORK_RUN_DIR', 'BORK_RUN_ID',
-    'BORK_RUNS_HOME', 'OFFLOAD_HANDOFF', 'OFFLOAD_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID']) {
+    'BORK_RUNS_HOME', 'OFFLOAD_HANDOFF', 'OFFLOAD_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID']) {
     assert.equal(child.has(name), false, name);
   }
 });

@@ -546,11 +546,12 @@ test('OFFLOAD_FORCE=1 replaces a running builder instead of refusing', () => {
 
 test('builder launch never impersonates the architect native session', () => {
   writeConfig([{ harness: 'claude', model: 'sonnet' }]);
-  const { log } = run({ HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w3', CODEX_SESSION_ID: 'native-architect' });
+  const { log } = run({ HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w3', CODEX_SESSION_ID: 'native-architect', ANTIGRAVITY_CONVERSATION_ID: 'native-agy' });
   const script = launchScriptOf(log);
   assert.match(script, /^export OFFLOAD_SESSION_ID=sess-Z$/m);
-  assert.match(script, /^unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID$/m);
+  assert.match(script, /^unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID$/m);
   assert.doesNotMatch(script, /^export CLAUDE_CODE_SESSION_ID=/m);
+  assert.doesNotMatch(script, /^export ANTIGRAVITY_CONVERSATION_ID=/m);
 });
 
 // --- pane sidecar + lean builder boot ---------------------------------------

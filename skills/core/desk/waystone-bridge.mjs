@@ -19,7 +19,7 @@
 // Every card also gets --run-id <run id> and --label run=<run id>, so other tools can join cards to the run.
 // The run card R always shows the run's current state: in-progress while it runs or waits on the user, else blocked,
 // done or failed. init, start and resume write R; init and resume also label it harness=<claude|codex>
-// and session=<harness>:<first 8 of the session id> from the caller's CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID.
+// and session=<harness>:<first 8 of the session id> from the caller's CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID.
 //   init, start, resume          card R for the current state; resume and sync also write a card for each open question
 //   sync (runs.mjs mirror)       card R for the current state, then a card for each open question (a done or failed
 //                                run's open questions are closed instead: they are moot)
@@ -91,6 +91,8 @@ export function sessionOf(env = {}) {
   if (claude) return { harness: 'claude', session: `claude:${claude.slice(0, 8)}` };
   const codex = id('CODEX_SESSION_ID');
   if (codex) return { harness: 'codex', session: `codex:${codex.slice(0, 8)}` };
+  const agy = id('ANTIGRAVITY_CONVERSATION_ID');
+  if (agy) return { harness: 'agy', session: `agy:${agy.slice(0, 8)}` };
   return null;
 }
 

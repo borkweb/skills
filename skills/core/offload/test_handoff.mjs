@@ -407,6 +407,49 @@ test('real Claude identity takes precedence over inherited Codex environment', (
   assert.equal(run(['key'], { session: 'actual-claude', env: codexEnv }), 'actual-claude');
 });
 
+const agyId = '13756602-168b-4db0-be01-e9c1a5c3e117';
+const agyEnv = { ANTIGRAVITY_CONVERSATION_ID: agyId };
+test('Antigravity owns a stable namespaced handoff without pretending to be Claude', () => {
+  const { dir: cwd, head } = gitRepo('agy-native');
+  const p = run(['resolve', cwd], { env: agyEnv });
+  assert.equal(run(['resolve', cwd], { env: agyEnv }), p);
+  assert.equal(run(['key'], { env: agyEnv }), `agy:${agyId}`);
+  const body = readFileSync(p, 'utf8');
+  assert.match(body, new RegExp(`architect_session: agy:${agyId}`));
+  assert.doesNotMatch(body, new RegExp(`claude_session: .*${agyId}`));
+  run(['section', 'set', p, 'Gate results', '--text', `Head: ${head}`], { env: agyEnv });
+  run(['ready', p], { env: agyEnv });
+  assert.match(readFileSync(p, 'utf8'), /status: results-ready/);
+  const other = run(['resolve', cwd], { session: agyId });
+  assert.notEqual(p, other);
+  assert.match(runFail(['ready', p], { session: agyId }), /wrong-document/);
+});
+test('Antigravity carries ownership only for its assigned builder handoff', () => {
+  const { dir, head } = gitRepo('agy-builder');
+  const mine = run(['resolve', dir], { env: agyEnv });
+  const foreign = run(['init', repo('agy-foreign'), 'foreign']);
+  const builder = { session: 'builder', env: { OFFLOAD_HANDOFF: mine, OFFLOAD_SESSION_ID: `agy:${agyId}` } };
+  run(['section', 'set', mine, 'Gate results', '--text', `Head: ${head}`], builder);
+  run(['ready', mine], builder);
+  assert.match(runFail(['ready', foreign], builder), /wrong-document/);
+});
+test('Antigravity ledger and board use the same native key', () => {
+  const cwd = repo('agy-ledger');
+  run(['ledger', 'init', cwd, 'agy goal'], { env: agyEnv });
+  run(['ledger', 'add', cwd, '--id', 'one', '--title', 'first'], { env: agyEnv });
+  const ledger = JSON.parse(run(['ledger', 'show', cwd], { env: agyEnv }));
+  assert.equal(ledger.session, `agy:${agyId}`);
+  assert.equal(ledger.slices[0].id, 'one');
+  assert.match(run(['board', cwd, '--no-git', '--no-pane'], { env: agyEnv }), /first/);
+});
+test('malformed Antigravity ids cannot escape the directory and Claude/Codex take precedence', () => {
+  for (const id of ['../foreign', 'bad\nid', 'bad/id']) {
+    assert.match(runFail(['resolve', repo('bad-agy')], { env: { ANTIGRAVITY_CONVERSATION_ID: id } }), /invalid Antigravity session id/);
+  }
+  assert.equal(run(['key'], { session: 'actual-claude', env: agyEnv }), 'actual-claude');
+  assert.equal(run(['key'], { env: { ...agyEnv, ...codexEnv } }), `codex:${codexId}`);
+});
+
 test('updateDoc retries on a concurrent write instead of dropping it, and leaves no temp file', async () => {
   // The architect writes Next slice into a warm builder's doc while that
   // builder may be writing Gate results: neither edit may be lost.

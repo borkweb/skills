@@ -22,7 +22,7 @@ The repo's commits are the permanent code record; the
 
 ## Resolve the handoff CLI and session key
 
-The external bridge supports native Claude and Codex architect identities. `handoff.mjs key` reads `$CLAUDE_CODE_SESSION_ID`, or namespaced `$CODEX_SESSION_ID` when Claude's variable is absent. Never copy a Codex identity into a Claude variable. Do not run bridge commands during unrelated tasks.
+`handoff.mjs key` resolves Claude (`$CLAUDE_CODE_SESSION_ID`), Codex (`$CODEX_SESSION_ID` as `codex:`) or Antigravity (`$ANTIGRAVITY_CONVERSATION_ID` as `agy:`) in that order. Never cross-copy harness IDs. Do not run bridge commands during unrelated tasks.
 
 - Locate `handoff.mjs` beside this loaded `SKILL.md`, check that it exists, and run it
   with `node` by absolute path. Startup notices from older versions may name stale

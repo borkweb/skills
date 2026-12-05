@@ -700,6 +700,14 @@ test('--unattended refuses a Codex architect, which cannot be resumed with claud
   assert.match(r.stderr, /Codex architect/);
 });
 
+test('--unattended refuses an Antigravity architect, which cannot be resumed with claude', () => {
+  const R = repo();
+  const r = runFail([R, join(BOX, 'wt-agy'), 'feat/agy', BLOCK, '--unattended'],
+    { CLAUDE_CODE_SESSION_ID: '', CODEX_SESSION_ID: '', ANTIGRAVITY_CONVERSATION_ID: '13756602-agy' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /Antigravity architect/);
+});
+
 // --- mechanical freeze: ID-first lines of the block land in Frozen gates ---------
 // The freeze runs on a fresh dispatch only, before launch, so a builder that
 // finishes fast and runs `ready` already sees the criteria it owes lines for.

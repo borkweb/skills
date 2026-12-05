@@ -371,6 +371,14 @@ test('init and resume write the running run card with the holder\'s harness and 
     card(two, 'run', ['--status', 'in-progress', '--did', 'Waiting on you: Q1'], ['--label', 'harness=codex', '--label', 'session=codex:abcdef12']),
   ], 'a question asked with the bridge off reaches waystone on the next resume');
   clear(b);
+  const resAgy = rk(two, ['resume', '--goal', GOAL, '--candidate', two.dir], { ANTIGRAVITY_CONVERSATION_ID: '13756602-168b-4db0-be01-e9c1a5c3e117' });
+  ok(resAgy);
+  assert.deepEqual(argvs(b), [
+    VERSION,
+    card(two, 'Q1', ['--status', 'needs-decision', '--did', 'Asked Q1', '--question', 'Which one?', '--options', JSON.stringify(OPTIONS), '--recommendation', 'A']),
+    card(two, 'run', ['--status', 'in-progress', '--did', 'Waiting on you: Q1'], ['--label', 'harness=agy', '--label', 'session=agy:13756602']),
+  ], 'Antigravity conversation id binds harness=agy and session=agy:<first 8>');
+  clear(b);
   ok(rk(two, ['answer', two.id, 'Q1', '--answer', 'A', '--by', 'user', '--no-nudge'], sid));
   assert.ok(!argvs(b).flat().some((a) => /^(session|harness)=/.test(a)), 'only init and resume say who holds the run');
 });

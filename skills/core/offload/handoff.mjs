@@ -132,15 +132,20 @@ const envSession = () => {
   const claude = cleanSession(process.env.CLAUDE_CODE_SESSION_ID);
   if (claude) return claude;
   const codex = cleanSession(process.env.CODEX_SESSION_ID);
-  if (!codex) return '';
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(codex)) die('refusing: invalid Codex session id');
-  return `codex:${codex}`;
+  if (codex) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(codex)) die('refusing: invalid Codex session id');
+    return `codex:${codex}`;
+  }
+  const agy = cleanSession(process.env.ANTIGRAVITY_CONVERSATION_ID);
+  if (!agy) return '';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(agy)) die('refusing: invalid Antigravity session id');
+  return `agy:${agy}`;
 };
 
 function setOwner(body, sessionId) {
   body = setField(body, 'architect_session', sessionId);
-  // Preserve legacy Claude readers without mislabelling a Codex native identity.
-  return setField(body, 'claude_session', sessionId.startsWith('codex:') ? '' : sessionId);
+  // Preserve legacy Claude readers without mislabelling a non-Claude native identity.
+  return setField(body, 'claude_session', /^(?:codex|agy):/.test(sessionId) ? '' : sessionId);
 }
 
 // One canonical spelling of a path, so `/a/./b.md` and a symlinked tmpdir name
@@ -165,7 +170,7 @@ function requireSession(id, hint) {
   if (!s) {
     die(
       'refusing: empty session id — cannot key a handoff to no session.\n' +
-      (hint || 'Provide a native $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID (or pass an explicit session id).'),
+      (hint || 'Provide a native $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID (or pass an explicit session id).'),
     );
   }
   return s;
@@ -232,7 +237,7 @@ function ensureDoc(cwd, sessionId, title) {
 function resolve(cwd, title) {
   const sid = requireSession(
     envSession(),
-    '`resolve` reads the session from $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.',
+    '`resolve` reads the session from $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.',
   );
   process.stdout.write(ensureDoc(cwd, sid, title) + '\n');
 }
@@ -337,7 +342,7 @@ async function setStatus(p, value, steal) {
   }
   const expected = requireSession(
     writerSession(p),
-    'A status write must verify ownership against $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.',
+    'A status write must verify ownership against $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.',
   );
   assertOwner(p, expected, steal, `set status=${v} on`);
   // Coverage runs on the same text the write replaces, so the check and the
@@ -396,7 +401,7 @@ function setBase(p, sha, ref, steal) {
   // base is the architect's record, and dispatch-slice.sh writes it as the architect.
   const expected = requireSession(
     envSession(),
-    'A base write must verify ownership against $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.',
+    'A base write must verify ownership against $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.',
   );
   assertOwner(p, expected, steal, 'record the base on');
   updateDoc(p, (b) => setField(setFrontmatter(setFrontmatter(b, 'base', sha), 'base_ref', ref ?? null), 'updated', nowIso()));
@@ -894,7 +899,7 @@ function sectionWrite(p, heading, text, mode, steal) {
   requireDoc(p);
   const expected = requireSession(
     writerSession(p),
-    'A section write must verify ownership against $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.',
+    'A section write must verify ownership against $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.',
   );
   assertOwner(p, expected, steal, `write section "${heading}" of`);
   requireSection(p, heading);
@@ -984,7 +989,7 @@ function ledgerCmd(rest) {
       process.stdout.write(render(allLedgers().filter(recent).map(({ p, l }) => reportLedger(l, p))));
       return;
     }
-    const sid = requireSession(envSession(), 'The ledger is keyed to $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.');
+    const sid = requireSession(envSession(), 'The ledger is keyed to $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.');
     const cwd = pos[0] ?? process.cwd();
     const p = ledgerFor(cwd, sid);
     const l = readLedger(p);
@@ -992,7 +997,7 @@ function ledgerCmd(rest) {
     process.stdout.write(render([reportLedger(l, p)]));
     return;
   }
-  const sid = requireSession(envSession(), 'The ledger is keyed to $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.');
+  const sid = requireSession(envSession(), 'The ledger is keyed to $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.');
   const cwd = pos[0] ?? process.cwd();
   switch (sub) {
     case 'init': process.stdout.write(`${initLedger(cwd, sid, pos[1], runDir)}\n`); break;
@@ -1082,7 +1087,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       break;
     }
     case 'board': {
-      const sid = requireSession(envSession(), 'The board is keyed to $CLAUDE_CODE_SESSION_ID or $CODEX_SESSION_ID, both empty here.');
+      const sid = requireSession(envSession(), 'The board is keyed to $CLAUDE_CODE_SESSION_ID, $CODEX_SESSION_ID or $ANTIGRAVITY_CONVERSATION_ID, all empty here.');
       process.stdout.write(renderBoard(pos[0] ?? process.cwd(), sid, {
         json: hasFlag(rest, '--json'),
         withGit: !hasFlag(rest, '--no-git'),

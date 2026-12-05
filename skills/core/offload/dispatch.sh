@@ -18,7 +18,7 @@
 #   dispatch-slice.sh can send a corrective into the warm pane without parsing
 #   the human-facing launch line).
 # Builder environment: the builder is the user's own agent, so it keeps the user's environment
-#   (an auth key still reaches it) minus two things. CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID
+#   (an auth key still reaches it) minus two things. CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID and ANTIGRAVITY_CONVERSATION_ID
 #   are always dropped, and OFFLOAD_HANDOFF / OFFLOAD_SESSION_ID are always this dispatch's own
 #   values. WAYSTONE_READONLY=1 is always set, so waystone (a separate tool) only reads. BORK_RUN_DIR
 #   and BORK_RUN_ID travel together and survive only while the run is live (run-env.sh
@@ -393,7 +393,7 @@ run_headless() {
   out=$(mktemp -t offload-result.XXXXXX) && mv "$out" "$out.md" && out="$out.md"
   case "$h" in
     codex)
-      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
           codex exec ${m:+-m "$m"} ${e:+--config "model_reasoning_effort=$e"} \
             --dangerously-bypass-approvals-and-sandbox -C "$REPO" \
             --output-last-message "$out" - < "$BLOCK" ) ;;
@@ -401,20 +401,20 @@ run_headless() {
       claude_mcp_argv
       # --mcp-config is variadic: it swallows every following non-flag token, so
       # it must never sit directly before the prompt. A flag always follows here.
-      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
           claude -p --dangerously-skip-permissions ${CLAUDE_MCP_ARGV[@]+"${CLAUDE_MCP_ARGV[@]}"} \
             --settings "$(claude_hook_settings)" --output-format text ${m:+--model "$m"} \
             ${BUILDER_SID:+--session-id "$BUILDER_SID"} "$(cat "$BLOCK")" > "$out" ) ;;
     opencode)
-      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
           opencode run ${m:+--model "$m"} "$(cat "$BLOCK")" > "$out" ) ;;
     agy)
-      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
           agy -p --dangerously-skip-permissions --settings "$(agy_settings)" --output-format text \
             ${m:+--model "$m"} ${e:+--effort "$e"} "$(cat "$BLOCK")" > "$out" ) ;;
     *)
       [ "$custom" = "-" ] && return 1
-      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
+      ( cd "$REPO" && unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID && scrub_run_pointers && scrub_builder_secrets && OFFLOAD_HANDOFF="$HANDOFF" OFFLOAD_SESSION_ID="$SID" WAYSTONE_READONLY=1 \
           bash -c "$(build_custom "$custom")" > "$out" ) ;;
   esac && { write_pane_sidecar headless "" "" "$h"; echo "dispatch: ran $h headless; builder's final message at $out"; }
 }
@@ -436,7 +436,7 @@ make_launch() {
     # its tool calls; handoff.mjs reads the architect's id from here instead.
     echo "export OFFLOAD_SESSION_ID=$(printf %q "$SID")"
     echo "export WAYSTONE_READONLY=1"
-    echo "unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID"
+    echo "unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID ANTIGRAVITY_CONVERSATION_ID"
     # The tab starts from the herdr or tmux server's environment, not this one, so the scrub
     # runs in the tab. This dispatch's settings for it travel with the script.
     [ -n "${OFFLOAD_BUILDER_ENV:-}" ] && echo "export OFFLOAD_BUILDER_ENV=$(printf %q "$OFFLOAD_BUILDER_ENV")"

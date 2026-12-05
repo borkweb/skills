@@ -158,9 +158,12 @@ hoff() { node "$HANDOFF_MJS" "$@"; }
 if halt_reason=$(hoff halted "$REPO" 2>/dev/null); then
   die "the run in $REPO is halted ($halt_reason); nothing was dispatched. The user clears it with: node $HANDOFF_MJS unhalt \"$REPO\""
 fi
-SID=$(hoff key) || die "could not resolve the session key (CLAUDE_CODE_SESSION_ID / CODEX_SESSION_ID)"
+SID=$(hoff key) || die "could not resolve the session key (CLAUDE_CODE_SESSION_ID / CODEX_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID)"
 if [ "$UNATTENDED" -eq 1 ]; then
-  case "$SID" in codex:*) die "--unattended resumes the architect with claude --resume; a Codex architect ($SID) cannot be resumed that way" ;; esac
+  case "$SID" in
+    codex:*) die "--unattended resumes the architect with claude --resume; a Codex architect ($SID) cannot be resumed that way" ;;
+    agy:*) die "--unattended resumes the architect with claude --resume; an Antigravity architect ($SID) cannot be resumed that way" ;;
+  esac
   [ -f "$WAKE" ] || die "architect-wake.sh not found at $WAKE"
 fi
 

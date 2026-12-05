@@ -89,10 +89,10 @@ export function hostile(out) {
   writeFileSync(startup, `touch ${join(out, 'env-sourced')}\n`);
   return {
     K1_CANARY_abc123: 'canary', GITHUB_TOKEN: 'hostile', AWS_SECRET_ACCESS_KEY: 'hostile', ANTHROPIC_API_KEY: 'hostile', OPENAI_API_KEY: 'hostile',
-    CODEX_SESSION_ID: 'hostile-codex', BORK_RUN_ID: 'hostile-run', BORK_RUN_DIR: done,
+    CODEX_SESSION_ID: 'hostile-codex', ANTIGRAVITY_CONVERSATION_ID: 'hostile-agy', BORK_RUN_ID: 'hostile-run', BORK_RUN_DIR: done,
     GIT_DIR: join(other.dir, '.git'), GIT_WORK_TREE: other.dir, GIT_INDEX_FILE: join(other.dir, '.git', 'index'),
     BASH_ENV: startup, ENV: startup, NODE_OPTIONS: '--no-warnings',
   };
 }
-export const FORBIDDEN_IN_GATE = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'OFFLOAD_HANDOFF', 'OFFLOAD_SESSION_ID', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_OPTIONS', 'BASH_ENV', 'ENV',
+export const FORBIDDEN_IN_GATE = ['CLAUDE_CODE_SESSION_ID', 'CODEX_SESSION_ID', 'ANTIGRAVITY_CONVERSATION_ID', 'OFFLOAD_HANDOFF', 'OFFLOAD_SESSION_ID', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'NODE_OPTIONS', 'BASH_ENV', 'ENV',
   'K1_CANARY_abc123', 'GITHUB_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'BORK_RUN_DIR', 'BORK_RUN_ID'];
