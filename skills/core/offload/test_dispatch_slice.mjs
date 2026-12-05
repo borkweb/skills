@@ -8,19 +8,30 @@
 // command that still has to run in the architect's background. Correctives
 // reuse the warm builder when it is still at its prompt instead of booting a
 // fresh one.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SLICE = join(HERE, 'dispatch-slice.sh');
 const HANDOFF = join(HERE, 'handoff.mjs');
 const NODE = process.execPath;
 const BOX = mkdtempSync(join(tmpdir(), 'ofl-ds-'));
+
+// A live builder stands in as a throwaway `sleep`, never the test runner's own pid: when a warm send
+// fails, dispatch-slice.sh force-replaces the builder and dispatch.sh sends it SIGTERM and SIGKILL.
+const builders = [];
+const liveBuilder = () => {
+  const child = spawn('sleep', ['600'], { stdio: 'ignore' });
+  child.unref();
+  builders.push(child);
+  return child.pid;
+};
+after(() => { for (const b of builders) { try { b.kill('SIGKILL'); } catch {} } });
 process.on('exit', () => rmSync(BOX, { recursive: true, force: true }));
 
 const BIN = join(BOX, 'bin');
@@ -205,7 +216,7 @@ test('corrective into a warm builder: no new tab, the brief goes into the pane, 
   run([R, WT, 'feat/warm2', BLOCK, '--id', '2', '--title', 'auth']);
   const doc = hoff(['path', WT, 'arch']);
   // The builder finished and reported; its process is still at the prompt.
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   hoff(['ledger', 'set', R, '2', '--state', 'rejected', '--verdict', 'review = do not land: token leak (unnamed) checkable: no']);
 
@@ -231,7 +242,7 @@ test('corrective after results records the rejection with its verdict; a follow-
   hoff(['ledger', 'init', R, 'g']);
   run([R, WT, 'feat/verdict', BLOCK, '--id', '4', '--title', 'sort']);
   const doc = hoff(['path', WT, 'arch']);
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   hoff(['ledger', 'set', R, '4', '--state', 'results-ready']);
   run([R, WT, 'feat/verdict', FIX, '--id', '4', '--corrective', '--verdict', 'gates green; review = DO NOT LAND: drag bug (named C3) checkable: lint']);
@@ -445,7 +456,7 @@ function reported(branch) {
   const WT = join(BOX, `wt-${branch.replace('/', '-')}`);
   run([R, WT, branch, BLOCK, '--title', 'one']);
   const doc = hoff(['path', WT, 'arch']);
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   hoff(['ledger', 'set', R, '1', '--state', 'results-ready']);
   return { R, WT, doc };
@@ -550,7 +561,7 @@ const rejectedRow = (branch, idArgs) => {
   hoff(['ledger', 'init', R, 'g']);
   run([R, WT, branch, BLOCK, '--title', 'rj', ...idArgs]);
   const doc = hoff(['path', WT, 'arch']);
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   const id = idArgs[1] ?? '1';
   hoff(['ledger', 'set', R, id, '--state', 'rejected', '--verdict', 'g1 failed 2/5']);
@@ -692,6 +703,45 @@ test('--unattended arms a detached wake that resumes this architect session when
   assert.match(wakeLog, /architect turn finished/);
 });
 
+// A re-armed wake stops the bridge already watching this handoff, and only that one: the match is on
+// the handoff path as a whole argument, so a bridge on a sibling whose path merely starts with it lives.
+test('--unattended stops the old bridge for this handoff and spares one watching a sibling path', async () => {
+  const R = repo();
+  const WT = join(BOX, 'wt-bridges');
+  hoff(['ledger', 'init', R, 'g']);
+  run([R, WT, 'feat/bridges', BLOCK, '--id', '7', '--title', 'bridges']);
+  const doc = hoff(['path', WT, 'arch']);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
+  finish(doc);
+  hoff(['ledger', 'set', R, '7', '--state', 'rejected', '--verdict', 'review = do not land: x (unnamed) checkable: no']);
+  // Decoy bridges: same script name and argv shape as a real one, but they only sleep.
+  const fake = join(BOX, 'decoy', 'wait-for-ready.sh');
+  mkdirSync(dirname(fake), { recursive: true });
+  writeFileSync(fake, 'sleep 600\n');
+  const decoy = (path) => {
+    const child = spawn('bash', [fake, path, 'builder'], { stdio: 'ignore', detached: true });
+    const exited = new Promise((resolve) => child.once('exit', (code, sig) => resolve(sig ?? code)));
+    return { child, exited };
+  };
+  const same = decoy(doc);
+  const sibling = decoy(`${doc}.old`);
+  await new Promise((r) => setTimeout(r, 300));
+  let armed;
+  try {
+    const { stdout } = run([R, WT, 'feat/bridges', FIX, '--id', '7', '--corrective', '--unattended'], { WFR_GRACE: '2', WFR_POLL: '1' });
+    armed = Number(stdout.match(/armed \(pid (\d+)\)/)?.[1]);
+    assert.match(stdout, new RegExp(`stopped existing bridge pid ${same.child.pid}\\b`));
+    assert.doesNotMatch(stdout, new RegExp(`stopped existing bridge pid ${sibling.child.pid}\\b`));
+    assert.equal(await Promise.race([same.exited, new Promise((r) => setTimeout(() => r('alive'), 3000))]), 'SIGTERM');
+    assert.equal(sibling.child.exitCode, null, 'the sibling handoff keeps its bridge');
+    assert.equal(sibling.child.signalCode, null);
+  } finally {
+    for (const pid of [same.child.pid, sibling.child.pid, armed]) {
+      if (pid) { try { process.kill(-pid, 'SIGKILL'); } catch {} }
+    }
+  }
+});
+
 test('--unattended refuses a Codex architect, which cannot be resumed with claude', () => {
   const R = repo();
   const r = runFail([R, join(BOX, 'wt-codex'), 'feat/c', BLOCK, '--unattended'],
@@ -777,7 +827,7 @@ test('--corrective never writes Frozen gates: the warm pane send and the cold re
     const WT = join(BOX, `wt-freeze-${mode}`);
     run([R, WT, `feat/fz-${mode}`, blockFile(`fz-${mode}.md`, freezeBlock()), '--title', mode]);
     const doc = hoff(['path', WT, 'arch']);
-    if (mode === 'warm') writeFileSync(`${doc}.builder`, `${process.pid}\n`); else rmSync(`${doc}.builder`, { force: true });
+    if (mode === 'warm') writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`); else rmSync(`${doc}.builder`, { force: true });
     hoff(['status', doc, 'returned']); // results-ready is refused until Gate results covers the frozen IDs
     hoff(['ledger', 'set', R, '1', '--state', 'returned']);
     const before = frozenOf(doc);
@@ -894,7 +944,7 @@ test('--corrective writes nothing when Frozen gates holds no IDs yet', () => {
     const WT = join(BOX, `wt-empty-${mode}`);
     run([R, WT, `feat/empty-${mode}`, BLOCK, '--title', mode]);
     const doc = hoff(['path', WT, 'arch']);
-    if (mode === 'warm') writeFileSync(`${doc}.builder`, `${process.pid}\n`); else rmSync(`${doc}.builder`, { force: true });
+    if (mode === 'warm') writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`); else rmSync(`${doc}.builder`, { force: true });
     hoff(['status', doc, 'returned']);
     hoff(['ledger', 'set', R, '1', '--state', 'returned']);
     const before = frozenOf(doc);
@@ -970,7 +1020,7 @@ test('C8f: --corrective never runs rulings', () => {
   hoff(['ledger', 'init', R, 'g', '--run-dir', runDir({})]);
   run([R, WT, 'feat/rl-f', BLOCK, '--id', '7']);
   const doc = hoff(['path', WT, 'arch']);
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   hoff(['ledger', 'set', R, '7', '--state', 'rejected', '--verdict', 'g1 failed 1/2']);
   const l = JSON.parse(hoff(['ledger', 'show', R]));
@@ -1068,7 +1118,7 @@ test('C3e: --corrective, warm or cold, leaves base and base_ref byte-identical',
   const before = [fm(doc, 'base'), fm(doc, 'base_ref')];
   git(R, ['branch', '-f', 'trunk', 'HEAD']);
   git(R, ['commit', '-q', '--allow-empty', '-m', 'main moves']);
-  writeFileSync(`${doc}.builder`, `${process.pid}\n`);
+  writeFileSync(`${doc}.builder`, `${liveBuilder()}\n`);
   finish(doc);
   hoff(['ledger', 'set', R, '1', '--state', 'rejected', '--verdict', 'g1 failed 1/2']);
   run([R, WT, 'feat/b-e', FIX, '--id', '1', '--corrective']);

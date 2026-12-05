@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DISPATCH = join(HERE, 'dispatch.sh');
@@ -530,14 +531,20 @@ test('clears a stale marker (dead pid) and proceeds to launch', () => {
   cleanMarker();
 });
 
-test('OFFLOAD_FORCE=1 replaces a running builder instead of refusing', () => {
+test('OFFLOAD_FORCE=1 replaces a running builder instead of refusing', async () => {
   unameReports('Linux');
   // A real, live but harmless child we are willing to see killed.
   const child = spawn('sleep', ['30'], { stdio: 'ignore', env: { PATH: TEST_PATH } });
+  const exited = new Promise((resolve) => child.once('exit', (code, sig) => resolve(sig)));
   writeFileSync(MARKER, `${child.pid}\n`);
   try {
     const { log } = run({ TMUX: '', OFFLOAD_FORCE: '1' });
     assert.match(log, /^codex exec/m, 'should launch after force-replacing');
+    // Replacing means the old builder is gone: a launch beside a live one races it on the handoff.
+    // run() is synchronous, so the exit event is read after it returns; a survivor still has ~30 s to live.
+    const sig = await Promise.race([exited, sleep(3000).then(() => 'still running')]);
+    assert.ok(sig === 'SIGTERM' || sig === 'SIGKILL', `old builder pid ${child.pid}: ${sig}`);
+    assert.ok(!existsSync(MARKER) || readFileSync(MARKER, 'utf8').trim() !== String(child.pid), 'the marker no longer names the old builder');
   } finally {
     try { process.kill(child.pid, 'SIGKILL'); } catch {}
     cleanMarker();

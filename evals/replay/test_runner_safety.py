@@ -133,13 +133,15 @@ class GateTests(RunnerBase):
         self.assertIn('gate_commands_reviewed', run.stderr)
         self.assertFalse(self.out.exists())
 
-    def test_repo_hooks_do_not_run_during_the_runners_git_calls(self):
+    def test_a_hook_the_builder_plants_in_the_trial_repo_never_runs_under_the_runners_git_calls(self):
+        # The builder owns the trial repo, so it can plant hooks there. The runner's `git status` rewrites a stale
+        # index, which fires post-index-change unless the runner's git calls set core.hooksPath=/dev/null.
         self.build()
         marker = self.tmp / 'hook-ran'
-        hook = self.fx.repo / '.git' / 'hooks' / 'post-checkout'
-        hook.write_text(f'#!/bin/sh\ntouch {marker}\n')
-        hook.chmod(0o755)
-        support.replay(self.fx, self.out)
+        bindir = support.stub_bin(self.tmp, {'builder': 'hook', 'marker': str(marker)})
+        support.run_real(self.fx, self.out, bindir, self.tmp, 'claude')
+        outcomes = [t['outcome'] for t in support.case_record(self.out)['trials']]
+        self.assertTrue(outcomes and 'error' not in outcomes, outcomes)  # the trials reached the runner's git status
         self.assertFalse(marker.exists())
 
     def test_gate_runs_in_the_throwaway_worktree(self):

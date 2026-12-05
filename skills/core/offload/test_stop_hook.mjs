@@ -5,7 +5,7 @@
 // into a refusal the harness enforces: when this session's ledger holds a slice
 // the architect must act on now, the stop is blocked once with the board as the
 // reason. Sessions without a ledger (builders, unrelated work) are untouched.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -190,8 +190,10 @@ for (const [name, body, schemaNote] of [
   test(`${name}: the hook falls back to the ledger decision, with no stack trace`, () => {
     const REPO = owedRepo(`bad-${name.replace(/\W+/g, '-')}`);
     const dir = runDirWith(`bad-${name.replace(/\W+/g, '-')}`, body);
-    const res = execFileSync(NODE, [HOOK], { encoding: 'utf8', env: { ...envFor('arch'), BORK_RUN_DIR: dir }, input: JSON.stringify({ session_id: 'arch', cwd: REPO }), stdio: ['pipe', 'pipe', 'pipe'] });
-    assert.equal(JSON.parse(res).decision, 'block');
+    const res = spawnSync(NODE, [HOOK], { encoding: 'utf8', env: { ...envFor('arch'), BORK_RUN_DIR: dir }, input: JSON.stringify({ session_id: 'arch', cwd: REPO }) });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, '', 'a bad run.json is not worth a word on stderr, let alone a stack trace');
+    assert.equal(JSON.parse(res.stdout).decision, 'block');
   });
 }
 

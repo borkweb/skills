@@ -13,7 +13,6 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixture  # noqa: E402
-import render  # noqa: E402
 import support  # noqa: E402
 
 README = support.ROOT / 'evals' / 'README.md'
@@ -53,20 +52,35 @@ class BriefTests(RealBase):
         arms = {t['token']: t['arm'] for t in record['trials']}
         current = subprocess.run(['git', '-C', str(support.ROOT), 'show', f'{support.BASE_REF}:{support.TEMPLATE_PATH}'],
                                  capture_output=True, text=True, check=True).stdout
-        templates = {'current': current, 'revised': (support.HERE / 'fixtures' / 'revised-template.md').read_text()}
-        case = self.fx.case
+        # The fixture case filled into each arm's labeled lines, hard-coded; {..} are this trial's runtime paths.
+        criteria_and_gates = ['Acceptance:', 'C1: The builder adds a line to fake-builder.txt.',
+                              'C2: The change is committed.', 'C3: The gates pass.', 'Gates:',
+                              'Gates (run once after the last edit):', '- G1 `echo GATE-OK-STRING`', '- G2 `pwd`']
+        execute = ['Execute add a line to fake-builder.txt in {worktree} on {branch}.',
+                   'Owned files: fake-builder.txt. Protected paths: <paths>.']
+        current_tail = re.search(r'^```text\n(.*?)^```$', current, re.S | re.M).group(1).splitlines()
+        current_tail = current_tail[next(i for i, line in enumerate(current_tail) if line.startswith('Result file:')) + 1:]
+        expected_lines = {
+            'current': [*execute, 'Authorization: <exact commit/push/merge permissions and prohibitions>.',
+                        'Contracts: <existing frozen contracts; freeze new ones only if this slice requires it>.',
+                        *criteria_and_gates, 'Result file: {result}. Handoff: $OFFLOAD_HANDOFF.', *current_tail],
+            'revised': [*execute, 'Authorization: <permissions>.', *criteria_and_gates, 'Result file: {result}', '',
+                        'This extra paragraph mentions Acceptance: mid-line, so only label lines may change.',
+                        'Keep this line exactly as written, trailing spaces included.   ', '',
+                        'Transport: Handoff: $OFFLOAD_HANDOFF.'],
+        }
         seen = set()
         for call in self.calls('builder'):
             token = re.search(r'/trials/(t[0-9a-f]{12})/result\.md', call['stdin']).group(1)
             arm = arms[token]
             seen.add(arm)
             branch = re.search(r' on (replay/\S+)\.\n', call['stdin']).group(1)
-            expected = render.render(templates[arm], case['goal'], os.path.realpath(call['cwd']), branch,
-                                     case['owned_files'], case['criteria'], case['gates_text'],
-                                     str(self.out) + f'/trials/{token}/result.md')
+            expected = '\n'.join(expected_lines[arm]) + '\n'
+            for token_name, value in (('{worktree}', os.path.realpath(call['cwd'])), ('{branch}', branch),
+                                      ('{result}', str(self.out) + f'/trials/{token}/result.md')):
+                expected = expected.replace(token_name, value)
             self.assertEqual(call['stdin'], expected, arm)
         self.assertEqual(seen, {'current', 'revised'})
-        self.assertNotEqual(templates['current'], templates['revised'])
 
     def test_builder_harness_runs_in_the_clone_never_the_live_repo(self):
         for harness in HARNESSES:

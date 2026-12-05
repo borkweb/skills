@@ -80,13 +80,17 @@ test('a custom memory location fails closed with empty stdout', () => {
   assert.match(r.stderr, /autoMemoryDirectory/);
 
   const named = run([repo()], { ...ENV, CLAUDE_CODE_PROJECT_DIR_NAME: 'shared' });
-  assert.notStrictEqual(named.status, 0);
   assert.strictEqual(named.stdout, '');
+  assert.strictEqual(named.status, 1, named.stderr);
+  assert.match(named.stderr, /^memory-store: CLAUDE_CODE_PROJECT_DIR_NAME is set/m);
 
   const broken = repo();
   mkdirSync(join(broken, '.claude'));
   writeFileSync(join(broken, '.claude', 'settings.json'), '{ not json');
-  assert.notStrictEqual(run([broken]).status, 0);
+  const unreadable = run([broken]);
+  assert.strictEqual(unreadable.status, 1, unreadable.stderr);
+  assert.strictEqual(unreadable.stdout, '');
+  assert.match(unreadable.stderr, /^memory-store: cannot read .*settings\.json; the store location is unknown$/m);
 });
 
 test('a bare repo and a missing path fail closed', () => {

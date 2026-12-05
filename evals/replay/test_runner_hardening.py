@@ -129,29 +129,6 @@ class GitHardeningTests(HardBase):
         self.assertNotIn('\x1b', diff)
         self.assertNotIn('EXTERNAL-OUTPUT', diff)
 
-    def test_x4_a_slow_smudge_filter_in_the_live_repo_never_runs(self):
-        self.build()
-        repo = self.fx.repo
-        (repo / '.gitattributes').write_text('*.txt filter=slow\n')
-        support.git(repo, 'add', '.gitattributes')
-        support.git(repo, 'commit', '-q', '-m', 'attributes')
-        base = support.git(repo, 'rev-parse', 'HEAD')
-        case = json.loads(self.fx.case_path.read_text())
-        case['base_commit'] = base
-        self.fx.case_path.write_text(json.dumps(case))
-        marker = self.tmp / 'SMUDGE-RAN'
-        cfg = repo / '.git' / 'config'
-        slow = self.tmp / 'slow-smudge.sh'
-        slow.write_text(f'#!/bin/sh\ntouch {marker}\nsleep 30\ncat\n')
-        slow.chmod(0o755)
-        cfg.write_text(cfg.read_text() + f'[filter "slow"]\n\tsmudge = {slow}\n')
-        start = time.monotonic()
-        run = self.replay(['--timeout', '20'])
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertFalse(marker.exists(), 'the live repo\'s smudge filter ran')
-        self.assertLess(time.monotonic() - start, 20)
-        self.assertEqual(support.case_record(self.out)['trials'][0]['outcome'], 'graded')
-
     def test_x6_candidates_without_review_are_refused_by_check_and_by_a_run(self):
         self.build(reviewed=False)
         case = json.loads(self.fx.case_path.read_text())

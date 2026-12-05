@@ -570,11 +570,16 @@ for (const [name, results, vague] of VERDICT_ROWS) {
     assert.deepEqual(ids(r.out), vague);
     assert.equal(r.code, vague.length ? 4 : 0);
     if (vague.length) assert.match(r.err, /^incomplete: the Gate results line for .* has no verdict/);
-    const ready = cli(['ready', mkDoc(frozen, results)], { session: 's' });
+    const doc = mkDoc(frozen, results);
+    const ready = cli(['ready', doc], { session: 's' });
     if (vague.length) {
       assert.equal(ready.code, 4);
       assert.match(ready.err, /has no verdict[\s\S]*Then run `ready` again/, 'ready gives the next step');
-    } else assert.doesNotMatch(ready.err, /has no verdict/);
+    } else {
+      // Not just "no verdict complaint": a crash or an unrelated refusal must fail this row too.
+      assert.equal(ready.code, 0, ready.err);
+      assert.match(readFileSync(doc, 'utf8'), /status: results-ready/);
+    }
   });
 }
 test('verdict: a result line for an ID that is not frozen is not checked', () => {

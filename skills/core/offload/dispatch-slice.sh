@@ -320,12 +320,13 @@ builder_pid() {
   printf '%s\n' "$pid"
 }
 
-# Any bridge still watching this handoff from this session would double-wake.
+# Any bridge still watching this handoff from this session would double-wake. The handoff must be
+# a whole argument (end of line or a space after it): a bridge on handoff.md.old is not this one.
 stop_bridges_for() {
   local doc="$1" pid cmd
   while read -r pid cmd; do
     case "$cmd" in
-      *wait-for-ready.sh\ "$doc"*) kill "$pid" 2>/dev/null && echo "dispatch-slice: stopped existing bridge pid $pid" ;;
+      *wait-for-ready.sh\ "$doc"|*wait-for-ready.sh\ "$doc"\ *) kill "$pid" 2>/dev/null && echo "dispatch-slice: stopped existing bridge pid $pid" ;;
     esac
   done < <(ps -axo pid=,command= 2>/dev/null)
 }

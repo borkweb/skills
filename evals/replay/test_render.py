@@ -47,36 +47,59 @@ class RenderTests(unittest.TestCase):
         # a: the output is the fence content, not the file around it
         self.assertNotIn('# Builder brief', rendered)
         self.assertFalse(any(line.startswith('```') for line in rendered))
-        # b: exactly the template fence with the five labeled lines filled, nothing added or dropped
-        self.assertEqual(rendered, self.expected(out, 'current', template))
+        # b: the five labeled lines filled from the fixture case; every line after them is the template, unchanged
+        head = self.fill(out, 'current', [
+            'Execute add a line to fake-builder.txt in {worktree} on {branch}.',
+            'Owned files: fake-builder.txt. Protected paths: <paths>.',
+            'Authorization: <exact commit/push/merge permissions and prohibitions>.',
+            'Contracts: <existing frozen contracts; freeze new ones only if this slice requires it>.',
+            'Acceptance:',
+            'C1: The builder adds a line to fake-builder.txt.',
+            'C2: The change is committed.',
+            'C3: The gates pass.',
+            'Gates:',
+            'Gates (run once after the last edit):',
+            '- G1 `echo GATE-OK-STRING`',
+            '- G2 `pwd`',
+            'Result file: {result}. Handoff: $OFFLOAD_HANDOFF.',
+        ])
+        after_labels = next(i for i, line in enumerate(template) if line.startswith('Result file:')) + 1
+        self.assertEqual(rendered, head + template[after_labels:])
 
-    def expected(self, out, arm, template):
+    def fill(self, out, arm, lines):
+        """Put this trial's runtime paths into hard-coded expected lines; the rest of each line is a literal."""
         record = support.load(support.trial_dir(out, arm) / 'builder-record.json')
-        result = str(support.trial_dir(out, arm) / 'result.md')
-        expect = []
-        for line in template:
-            if line.startswith('Execute <slice goal>'):
-                expect.append(line.replace('<slice goal>', self.case['goal']).replace('<absolute worktree>', record['cwd'])
-                              .replace('<branch>', record['branch']))
-            elif line.startswith('Owned files: '):
-                expect.append(line.replace('<paths>', self.case['owned_files'], 1))
-            elif line.startswith('Acceptance:'):
-                expect += ['Acceptance:', *self.case['criteria'].split('\n')]
-            elif line.startswith('Gates:'):
-                expect += ['Gates:', *self.case['gates_text'].split('\n')]
-            elif line.startswith('Result file:'):
-                expect.append(line.replace('<path>', result))
-            else:
-                expect.append(line)
-        return expect
+        values = {'{worktree}': record['cwd'], '{branch}': record['branch'],
+                  '{result}': str(support.trial_dir(out, arm) / 'result.md')}
+        filled = []
+        for line in lines:
+            for token, value in values.items():
+                line = line.replace(token, value)
+            filled.append(line)
+        return filled
 
     def test_fixture_template_with_extra_paragraph_keeps_it_byte_identical(self):
         run, out = self.run_fake()
-        template = fence_lines((self.fx.skills_repo / support.TEMPLATE_PATH).read_text())
         rendered = self.brief(out, 'revised').splitlines()
-        self.assertEqual(rendered, self.expected(out, 'revised', template))
-        self.assertTrue(any('mentions Acceptance: mid-line' in line for line in rendered))
-        self.assertIn('\nResult file: ' + str(support.trial_dir(out, 'revised') / 'result.md') + '\n', self.brief(out, 'revised'))
+        self.assertEqual(rendered, self.fill(out, 'revised', [
+            'Execute add a line to fake-builder.txt in {worktree} on {branch}.',
+            'Owned files: fake-builder.txt. Protected paths: <paths>.',
+            'Authorization: <permissions>.',
+            'Acceptance:',
+            'C1: The builder adds a line to fake-builder.txt.',
+            'C2: The change is committed.',
+            'C3: The gates pass.',
+            'Gates:',
+            'Gates (run once after the last edit):',
+            '- G1 `echo GATE-OK-STRING`',
+            '- G2 `pwd`',
+            'Result file: {result}',
+            '',
+            'This extra paragraph mentions Acceptance: mid-line, so only label lines may change.',
+            'Keep this line exactly as written, trailing spaces included.   ',
+            '',
+            'Transport: Handoff: $OFFLOAD_HANDOFF.',
+        ]))
 
     def refused(self, template):
         fx = fixture.build(self.tmp / 'bad', template=template)

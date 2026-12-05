@@ -109,11 +109,20 @@ test('a directory with tracked files, a bad id and duplicate item ids are refuse
   mkdirSync(join(repo, 'reports'));
   writeFileSync(join(repo, 'reports', 'keep.txt'), 'x');
   git(repo, 'add', 'reports/keep.txt');
-  assert.notStrictEqual(build(report('2026-03-01-dream-ab12'), join(repo, 'reports'), repo).status, 0);
-  assert.notStrictEqual(build(report('../escape'), fresh('reports')).status, 0);
+  // Each refusal names its reason, so a crash (a TypeError also exits nonzero) cannot pass for one.
+  const refused = (r, reason) => {
+    assert.strictEqual(r.status, 1, r.stderr);
+    assert.match(r.stderr, reason);
+  };
+  refused(build(report('2026-03-01-dream-ab12'), join(repo, 'reports'), repo), /^dream-report: reports holds tracked files/m);
+  assert.deepStrictEqual(readdirSync(join(repo, 'reports')), ['keep.txt']);
+  const escapeDir = fresh('reports');
+  refused(build(report('../escape'), escapeDir), /^dream-report: id must be the dream run directory name/m);
+  assert.ok(!existsSync(escapeDir) || readdirSync(escapeDir).length === 0);
+  assert.ok(!existsSync(join(dirname(escapeDir), 'escape')));
   const dup = report('2026-03-01-dream-ab12');
   dup.sections[0].items[1].id = 'row-1';
-  assert.notStrictEqual(build(dup, fresh('reports')).status, 0);
+  refused(build(dup, fresh('reports')), /^dream-report: item id row-1 is used twice$/m);
 });
 
 const startServer = (reportDir, out) =>
@@ -163,5 +172,6 @@ test('serve refuses bad requests, then writes one valid submission and exits', a
   assert.strictEqual(build(report('2026-03-01-dream-ab12', { state: 'final' }), dir).status, 0);
   assert.ok(readFileSync(join(reportDir, 'index.html'), 'utf8').includes('keep the citation'));
   const again = spawnSync('node', [SCRIPT, 'serve', '--report', reportDir, '--out', out], { env: ENV, encoding: 'utf8' });
-  assert.notStrictEqual(again.status, 0);
+  assert.strictEqual(again.status, 1, again.stderr);
+  assert.match(again.stderr, /^dream-report: a final report takes no decisions$/m);
 });

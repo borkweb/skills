@@ -167,6 +167,14 @@ open('fake-builder.txt', 'w').write('STUB-BUILDER-LINE\n')
 if mode != 'no-commit':
     subprocess.run(['git', 'add', 'fake-builder.txt'], check=True)
     subprocess.run(['git', 'commit', '-q', '-m', 'stub change ' + cfg.get('commit_sentinel', 'x')], check=True)
+if mode == 'hook':
+    # Plant a hook in the trial repo after the builder's own commit, then make the index stale (same content, new
+    # mtime) so the runner's `git status` refreshes and rewrites it, which is what fires post-index-change.
+    os.makedirs(os.path.join('.git', 'hooks'), exist_ok=True)
+    hook = os.path.join('.git', 'hooks', 'post-index-change')
+    open(hook, 'w').write('#!/bin/sh\ntouch ' + cfg['marker'] + '\n')
+    os.chmod(hook, 0o755)
+    os.utime('fake-builder.txt', (1000000000, 1000000000))
 if mode == 'plant':
     cfgfile = os.path.join('.git', 'config')
     open(cfgfile, 'a').write('[diff]\n\texternal = ' + cfg['external'] + '\n\tnoprefix = true\n[color "diff"]\n\tnew = red\n[color]\n\tdiff = always\n')
